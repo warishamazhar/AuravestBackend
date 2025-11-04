@@ -3,7 +3,14 @@ const { getHashPassword } = require('./getpassword.password');
 
 exports.AdminRegisterAuto = async () => {
     try {
-        const { ADMIN_USERNAME, ADMIN_EMAIL, ADMIN_PASSWORD} = process.env
+        const { ADMIN_USERNAME, ADMIN_EMAIL, ADMIN_PASSWORD} = process.env;
+        
+        // Validate required environment variables
+        if (!ADMIN_USERNAME || !ADMIN_EMAIL || !ADMIN_PASSWORD) {
+            console.error('ERROR: Admin auto-registration requires ADMIN_USERNAME, ADMIN_EMAIL, and ADMIN_PASSWORD in .env file.');
+            return;
+        }
+        
         const admin = await AdminModel.findOne({ email: ADMIN_EMAIL });
         if (admin) return console.log('Allready register Admin.');
         const password = await getHashPassword(ADMIN_PASSWORD)

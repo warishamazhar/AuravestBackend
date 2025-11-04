@@ -66,68 +66,25 @@ exports.WalletRegister = async (req, res) => {
       });
 
     // 🆔 Generate custom IDs
-    const id = generateCustomId({ prefix: "YMK", min: 7, max: 7 });
-    const newReferralid = generateCustomId({ prefix: "YMK", min: 5, max: 5 });
+    const id = generateCustomId({ prefix: "AUV", min: 7, max: 7 });
+    const newReferralid = generateCustomId({ prefix: "AUV", min: 7, max: 7 });
 
-    const allUsers = await UserModel.countDocuments();
     const hashPassword = password ? await encryptData(password) : null;
 
-    // 🧩 First user registration (no referral needed)
-    if (allUsers === 0) {
-      const newUser = new UserModel({
-        id,
-        username,
-        email,
-        mobile,
-        countryCode,
-        country,
-        account: walletAddress,
-        password: hashPassword,
-        referralLink: newReferralid,
-      });
-
-      const newIncomes = new IncomeModel({ user: newUser._id });
-      newUser.incomeDetails = newIncomes._id;
-
-      const token = await getToken(newUser);
-      newUser.token.token = token;
-      newUser.active.isVerified = true;
-
-      await newIncomes.save();
-      await newUser.save();
-
-      res.cookie("ymk", token, {
-        httpOnly: true,
-        secure: true,
-        sameSite: "Strict",
-        path: "/",
-        maxAge: 30 * 24 * 60 * 60 * 1000,
-      });
-
-      return res.status(200).json({
-        success: true,
-        message: "Connect to wallet successfully.",
-        token,
-        data: newUser,
-        role: newUser.role,
-      });
+    // 🧩 Handle referral (optional)
+    let sponsorFind = null;
+    if (referral) {
+      // If referral is provided, validate it
+      sponsorFind = await UserModel.findOne({ referralLink: referral });
+      if (!sponsorFind) {
+        return res.status(400).json({
+          success: false,
+          message: "Referral user not exists.",
+        });
+      }
     }
 
-    // 🧩 For next users (referral required)
-    if (!referral)
-      return res.status(400).json({
-        success: false,
-        message: "Please referral Id is required.",
-      });
-
-    const sponsorFind = await UserModel.findOne({ referralLink: referral });
-    if (!sponsorFind)
-      return res.status(400).json({
-        success: false,
-        message: "Referral user not exists.",
-      });
-
-    // 🆕 Create referred user
+    // 🆕 Create user (with or without referral)
     const newUser = new UserModel({
       id,
       username,
@@ -137,14 +94,18 @@ exports.WalletRegister = async (req, res) => {
       country,
       account: walletAddress,
       password: hashPassword,
-      sponsor: sponsorFind._id,
       referralLink: newReferralid,
+      ...(sponsorFind && { sponsor: sponsorFind._id }), // Only set sponsor if referral exists
     });
 
     const newIncomes = new IncomeModel({ user: newUser._id });
     newUser.incomeDetails = newIncomes._id;
 
-    sponsorFind.partners.push(newUser._id);
+    // If referral is provided, add user to sponsor's partners and team
+    if (sponsorFind) {
+      sponsorFind.partners.push(newUser._id);
+      await sponsorFind.save();
+    }
 
     const token = await getToken(newUser);
     newUser.token.token = token;
@@ -152,8 +113,11 @@ exports.WalletRegister = async (req, res) => {
 
     await newIncomes.save();
     await newUser.save();
-    await sponsorFind.save();
-    await addToSponsorTeam(newUser._id, sponsorFind._id);
+
+    // Add to sponsor team hierarchy if referral exists
+    if (sponsorFind) {
+      await addToSponsorTeam(newUser._id, sponsorFind._id);
+    }
 
     res.cookie("ymk", token, {
       httpOnly: true,

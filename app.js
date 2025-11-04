@@ -1,4 +1,13 @@
 require('dotenv').config({path:'./.env'});
+// Set DNS servers early to fix MongoDB SRV connection issues
+const dns = require('dns');
+dns.setServers([
+  "8.8.8.8",      // Google DNS
+  "8.8.4.4",      // Google DNS secondary
+  "1.1.1.1",      // Cloudflare DNS
+  "1.0.0.1"       // Cloudflare DNS secondary
+]);
+
 const createError = require('http-errors');
 const express = require('express');
 const path = require('path');
@@ -31,6 +40,11 @@ app.use(express.json({limit:'50mb'}));
 app.use(express.urlencoded({ extended: true,limit:'50mb' }));
 app.use(cookieParser());
 app.use(express.static(path.join(__dirname, 'public')));
+if (!process.env.SESSION_SECRET) {
+    console.error('ERROR: SESSION_SECRET environment variable is required. Please add it to your .env file.');
+    process.exit(1);
+}
+
 app.use(session({name: "ico",secret:process.env.SESSION_SECRET, resave: false, saveUninitialized: true,cookie:{httpOnly:true,secure:false,maxAge:1 * 24 * 60 * 60 * 1000},store:MongoStore.create({mongoUrl:process.env.DATABASE_URL,autoRemove:'disabled'})}));
 
 app.use('/api', indexRouter);
@@ -68,5 +82,6 @@ app.use(function(err, req, res, next) {
   res.status(err.status || 500);
   res.render('error');
 });
+console.log("Server is running on port "+process.env.PORT);
 
 module.exports = app;

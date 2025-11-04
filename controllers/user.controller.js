@@ -846,6 +846,14 @@ exports.PackageInvestment = async (req, res) => {
         .json({ success: false, message: "Invalid amount" });
     }
 
+    // Minimum deposit validation
+    const amountNumber = Number(amount);
+    if (amountNumber < 100) {
+      return res
+        .status(400)
+        .json({ success: false, message: "Minimum deposit amount is $100." });
+    }
+
     if (!txnHash || !fromWalletAddress) {
       return res.status(400).json({
         success: false,
@@ -883,7 +891,7 @@ exports.PackageInvestment = async (req, res) => {
     }
 
     // ✅ Update user investment
-    user.investment = (user.investment || 0) + amount;
+    user.investment = (user.investment || 0) + amountNumber;
     await user.save({ session });
 
     // ✅ Save transaction
@@ -891,7 +899,7 @@ exports.PackageInvestment = async (req, res) => {
       [
         {
           user: user._id,
-          investment: amount,
+          investment: amountNumber,
           type: "Deposit",
           status: "Completed",
           clientAddress: fromWalletAddress,

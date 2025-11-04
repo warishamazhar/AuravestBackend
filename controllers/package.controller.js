@@ -116,3 +116,51 @@ exports.PackagesAllReports = async (req, res) => {
         res.status(500).json({ success: false, message: error.message });
     }
 };
+
+exports.getPackageBuyers = async (req, res) => {
+    try {
+        const { packageId } = req.query; // Get packageId from query params
+        
+        if (!packageId) {
+            return res.status(400).json({ 
+                success: false, 
+                message: "Package ID is required. Use ?packageId=<package_id>" 
+            });
+        }
+
+        const packageData = await PackageModel.findById(packageId)
+            .populate({
+                path: 'users',
+                select: 'id username email mobile account investment active createdAt',
+                options: { sort: { createdAt: -1 } }
+            });
+
+        if (!packageData) {
+            return res.status(404).json({ 
+                success: false, 
+                message: 'Package not found' 
+            });
+        }
+
+        res.status(200).json({
+            success: true,
+            message: 'Package buyers retrieved successfully',
+            data: {
+                package: {
+                    id: packageData.id,
+                    title: packageData.title,
+                    minAmount: packageData.minAmount,
+                    maxAmount: packageData.maxAmount,
+                    percentage: packageData.percentage,
+                    status: packageData.status
+                },
+                totalBuyers: packageData.users.length,
+                buyers: packageData.users
+            }
+        });
+
+    } catch (error) {
+        console.error(error);
+        res.status(500).json({ success: false, message: error.message });
+    }
+};

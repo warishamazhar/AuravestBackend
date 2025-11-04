@@ -4,6 +4,7 @@ const WalletController = require('../controllers/wallet.controller');
 const { isLoggedIn } = require("../middleware/authenticate.middleware");
 const FundController = require("../controllers/fund.controller")
 const RoiController = require("../controllers/roi.controller")
+const PackageController = require("../controllers/package.controller")
 
 router.get('/get-user', isLoggedIn, UserController.getUser);
 router.post("/update-profile", isLoggedIn, UserController.updateProfile);
@@ -26,6 +27,10 @@ router.get('/get-myteams' , isLoggedIn, UserController.getMyTeams);
 router.get('/get-investment-reports', isLoggedIn, UserController.getInvestmentReports);
 router.get('/get-withdrawal-history', isLoggedIn, UserController.getWithdrawalReports);
 router.post("/investment", isLoggedIn, UserController.PackageInvestment);
+
+// Package routes
+router.get('/get-all-packages', PackageController.PackagesAllReports);
+router.get('/get-package-info', PackageController.PackagesAllReports);
 
 // ------------  FOUR TYPE INCOMES START ----------------
 router.get("/get-income-history",isLoggedIn,UserController.getIncomeHistory);

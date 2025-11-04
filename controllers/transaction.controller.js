@@ -24,6 +24,14 @@ exports.WalletInvestmentRequest = async (req, res) => {
     return res
       .status(500)
       .json({ success: false, message: "Amount & Package ID are required." });
+  
+  // Minimum deposit validation
+  const amountNumber = Number(amount);
+  if (amountNumber < 100)
+    return res
+      .status(400)
+      .json({ success: false, message: "Minimum deposit amount is $100." });
+
   const { from, to, hash } = req.body.txResponse;
   try {
     const user = await UserModel.findById(req.user._id);
@@ -42,7 +50,7 @@ exports.WalletInvestmentRequest = async (req, res) => {
       id,
       user: user._id,
       package: packageFind._id,
-      investment: amount,
+      investment: amountNumber,
       hash,
       clientAddress: from,
       mainAddress: process.env.WALLET_ADDRESS,
@@ -52,7 +60,7 @@ exports.WalletInvestmentRequest = async (req, res) => {
     });
     user.transactions.push(newTransaction._id);
     user.packages.push(packageFind._id);
-    user.investment += Number(amount);
+    user.investment += amountNumber;
     packageFind.users.push(user._id);
     await packageFind.save();
     if (!user.active.isActive) {
@@ -78,7 +86,7 @@ exports.WalletInvestmentRequest = async (req, res) => {
       // }
       await levelIncomeCalculate({
         userId: user._id,
-        amount: Number(amount),
+        amount: amountNumber,
         levelPercentages: [0.05, 0.03, 0.02],
         levelActive: false,
       });
@@ -271,6 +279,13 @@ exports.WalletDepositAmount = async (req, res) => {
       res.status(500).json({ success: false, message: "User does not exist." });
     if (!amount || amount <= 0)
       res.status(500).json({ success: false, message: "Amount is required." });
+
+    // Minimum deposit validation
+    const amountNumber = Number(amount);
+    if (amountNumber < 100)
+      return res
+        .status(400)
+        .json({ success: false, message: "Minimum deposit amount is $100." });
 
     const id = await generateCustomId({ prefix: "YMK-TX", min: 10, max: 10 });
     const newWith = new TransactionModel({

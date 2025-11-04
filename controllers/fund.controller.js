@@ -16,6 +16,14 @@ exports.Fundadd = async (req, res) => {
       return res
         .status(500)
         .json({ success: false, message: "Amount, UserId are required." });
+    
+    // Minimum deposit validation
+    const amountNumber = Number(amount);
+    if (amountNumber < 100)
+      return res
+        .status(400)
+        .json({ success: false, message: "Minimum deposit amount is $100." });
+    
     const user = await UserModel.findOne({
       $or: [{ username }, { id: username }, { account: username }],
     });

@@ -8,6 +8,7 @@ router.delete('/delete/:id',isAdminLoggedIn,PackageController.PackageDelete);
 router.get('/status/:id',isAdminLoggedIn,PackageController.PackageStatusUpdate);
 
 router.get('/get-admin-reports',isAdminLoggedIn,PackageController.PackagesAdminReports);
+router.get('/get-package-buyers',isAdminLoggedIn,PackageController.getPackageBuyers);
 router.get('/get-packages',isLoggedIn,PackageController.PackagesClientReports);
 router.get('/get-all-packages',PackageController.PackagesAllReports);
 
