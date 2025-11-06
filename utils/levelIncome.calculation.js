@@ -8,6 +8,7 @@ const { generateCustomId } = require("./generator.uniqueid");
 const { getDownlineArray, getDirectPartnersDownlines } = require("./getteams.downline");
 const { NumberFixed } = require("./NumberFixed");
 const cron = require("node-cron");
+const moment = require("moment-timezone");
 
 
 
@@ -27,6 +28,31 @@ const tradingProfitCalculate = async (userId) => {
         console.log(`🔄 Calculating Trading Profit for User: ${userId}`);
         const user = await UserModel.findById(userId);
         if (!user) return;
+        
+        // Check if user already received Trading Profit Income today
+        if (user.todayRoiCollected) {
+            console.log(`⏭️ Skipping: User ${user.username} already received Trading Profit Income today.`);
+            return;
+        }
+        
+        // Additional check: Verify if Trading Profit Income was already distributed today
+        const today = new Date();
+        today.setHours(0, 0, 0, 0);
+        const todayTradingProfit = await CommissionIncome.findOne({
+            user: user._id,
+            type: "Trading Profit Income",
+            status: "Completed",
+            createdAt: { $gte: today }
+        });
+        
+        if (todayTradingProfit) {
+            console.log(`⏭️ Skipping: User ${user.username} already has Trading Profit Income record for today.`);
+            // Update flag to prevent future checks
+            user.todayRoiCollected = true;
+            await user.save();
+            return;
+        }
+        
         const incomeDetails = await IncomeModel.findById(user.incomeDetails);
         if (!incomeDetails) return;
         const transactions = await TransactionModel.find({ type: "Deposit", user: user._id });
@@ -55,12 +81,23 @@ const tradingProfitCalculate = async (userId) => {
             totalCommission += income;
             await newMonthly.save();
         }
-        incomeDetails.monthlyIncome.income = NumberFixed(incomeDetails.monthlyIncome.income, totalCommission);
-        incomeDetails.income.totalIncome = NumberFixed(incomeDetails.income.totalIncome, totalCommission);
-        incomeDetails.income.currentIncome = NumberFixed(incomeDetails.income.currentIncome, totalCommission);
-        await incomeDetails.save();
-        await levelIncomeCalculate({ userId: user._id, amount: Number(totalCommission) });
-        console.log(`✅ Trading Profit Income Added Successfully`);
+        
+        // Only update income and flag if commission was actually distributed
+        if (totalCommission > 0) {
+            incomeDetails.monthlyIncome.income = NumberFixed(incomeDetails.monthlyIncome.income, totalCommission);
+            incomeDetails.income.totalIncome = NumberFixed(incomeDetails.income.totalIncome, totalCommission);
+            incomeDetails.income.currentIncome = NumberFixed(incomeDetails.income.currentIncome, totalCommission);
+            await incomeDetails.save();
+            await levelIncomeCalculate({ userId: user._id, amount: Number(totalCommission) });
+            
+            // Mark as collected to prevent duplicate distribution
+            user.todayRoiCollected = true;
+            await user.save();
+            
+            console.log(`✅ Trading Profit Income Added Successfully for ${user.username}: ₹${totalCommission.toFixed(2)}`);
+        } else {
+            console.log(`ℹ️ No Trading Profit Income to distribute for ${user.username} (all transactions reached 3X cap or no valid packages)`);
+        }
     } catch (error) {
         console.error("❌ Error in Trading Profit Income Calculation:", error.message);
     }
@@ -73,7 +110,7 @@ const tradingNodeCron = async () => {
         const users = await UserModel.find({ 'active.isActive': true, 'active.isVerified': true,'active.isBlocked': false });
         for (let user of users) {
             if (!user || !user.active.isActive || !user.active.isVerified) continue;
-            // console.log(`Processing Trading Profit for User: ${user.username} (${user._id})`);
+            console.log(`Processing Trading Profit for User: ${user.username} (${user._id})`);
             await tradingProfitCalculate(user._id);
         }
     } catch (error) {
@@ -83,8 +120,14 @@ const tradingNodeCron = async () => {
 
     }
 }
-// Run this every month on the 1st at 12:00 AM ( `0 0 1 * *` )
-cron.schedule('0 0 * * *', tradingNodeCron);
+// Run this every day at IST 12:10 AM (00:10 IST)
+// IST is UTC+5:30, so IST 00:10 = UTC 18:40 (previous day)
+// Using '10 0 * * *' assuming server is in IST, if server is in UTC use '40 18 * * *'
+cron.schedule('10 0 * * *', () => {
+    const istTime = moment().tz('Asia/Kolkata').format('YYYY-MM-DD HH:mm:ss');
+    console.log(`⏰ Trading Node Cron executed at IST: ${istTime}`);
+    tradingNodeCron();
+});
 // setInterval(tradingNodeCron, 6000000)
 //  ------------------------ 1.TRADING PROFIT NODE-CRON END --------------------------------- 
 
@@ -254,7 +297,15 @@ const matchingNodeCron = async () => {
         isMatchingProcessing = false;
     }
 }
-cron.schedule('0 0 1 * *', matchingNodeCron);
+// Matching Income Cron - COMMENTED OUT
+// Run this on 1st of every month at IST 12:10 AM (00:10 IST)
+// IST is UTC+5:30, so IST 00:10 = UTC 18:40 (previous day)
+// Using '10 0 1 * *' assuming server is in IST, if server is in UTC use '40 18 1 * *'
+// cron.schedule('10 0 1 * *', () => {
+//     const istTime = moment().tz('Asia/Kolkata').format('YYYY-MM-DD HH:mm:ss');
+//     console.log(`⏰ Matching Node Cron executed at IST: ${istTime}`);
+//     matchingNodeCron();
+// });
 // setInterval(matchingNodeCron, 6000)
 
 // ---------------- 4. MATCHING BONUS END -----------------
@@ -338,8 +389,14 @@ const globalNodeCron = async () => {
         isGlobalProcessing = false;
     }
 }
-// Run this every day on the at 12:00 AM ( `0 0 * * *` )
-cron.schedule('0 0 * * *', globalNodeCron);
+// Run this every day at IST 12:10 AM (00:10 IST)
+// IST is UTC+5:30, so IST 00:10 = UTC 18:40 (previous day)
+// Using '10 0 * * *' assuming server is in IST, if server is in UTC use '40 18 * * *'
+cron.schedule('10 0 * * *', () => {
+    const istTime = moment().tz('Asia/Kolkata').format('YYYY-MM-DD HH:mm:ss');
+    console.log(`⏰ Global Node Cron executed at IST: ${istTime}`);
+    globalNodeCron();
+});
 // setInterval(globalNodeCron, 6000)
 // ----------- 5. GLOBAL ACHIEVER CLUB END ------------------------
 
@@ -408,8 +465,14 @@ const rewardNodeCron = async () => {
     }
 
 }
-// Run this every day on the t at 12:00 AM ( `0 0 * * *` )
-cron.schedule('0 0 * * *', rewardNodeCron);
+// Run this every day at IST 12:10 AM (00:10 IST)
+// IST is UTC+5:30, so IST 00:10 = UTC 18:40 (previous day)
+// Using '10 0 * * *' assuming server is in IST, if server is in UTC use '40 18 * * *'
+cron.schedule('10 0 * * *', () => {
+    const istTime = moment().tz('Asia/Kolkata').format('YYYY-MM-DD HH:mm:ss');
+    console.log(`⏰ Reward Node Cron executed at IST: ${istTime}`);
+    rewardNodeCron();
+});
 // setInterval(rewardNodeCron, 6000);
 // ----------- 6. RANK AND REWARD END ------------------------
 

@@ -9,7 +9,7 @@ exports.PackageCreate = async (req, res) => {
     const packageFind = await PackageModel.findOne({ title });
     if (packageFind) return res.status(500).json({ success: false, message: "Allready Package Created." });
     try {
-        const id = generateCustomId({});
+        const id = generateCustomId({ prefix: "AUV", min: 7, max: 7 });
         const pictureUrl = await uploadToImageKit(picture, 'Packages')
         const newPackage = new PackageModel({ id, title, minAmount, maxAmount, tags, picture: pictureUrl, percentage, status });
         await newPackage.save();
@@ -21,18 +21,30 @@ exports.PackageCreate = async (req, res) => {
 
 exports.PackageUpdate = async (req, res) => {
     const { id } = req.params;
-    const { title, minAmount, maxAmount, picture, tags, percentage, status,perDayRoi } = req.body;
+    const { title, minAmount, maxAmount, picture, tags, percentage, status, perDayRoi } = req.body;
     try {
-        const package = await PackageModel.findById(id);
+        // Try to find by custom id field first, if not found try MongoDB _id
+        let package = await PackageModel.findOne({ id: id });
+        if (!package) {
+            // Fallback to MongoDB _id in case someone passes _id
+            package = await PackageModel.findById(id);
+        }
         if (!package) return res.status(404).json({ success: false, message: 'Package not found' });
-        if (package.picture != picture) package.picture = await uploadToImageKit(picture, 'Packages');
-        if (title) package.title = title;
-        if (minAmount) package.minAmount = minAmount;
-        if (maxAmount) package.maxAmount = maxAmount;
-        if (tags) package.tags = tags;
-        if (percentage) package.percentage = percentage;
-        package.status = status;
-        if(perDayRoi) package.perDayRoi = perDayRoi;
+        
+        // Update picture only if it's different
+        if (picture && package.picture !== picture) {
+            package.picture = await uploadToImageKit(picture, 'Packages');
+        }
+        
+        // Update fields only if provided
+        if (title !== undefined) package.title = title;
+        if (minAmount !== undefined) package.minAmount = minAmount;
+        if (maxAmount !== undefined) package.maxAmount = maxAmount;
+        if (tags !== undefined) package.tags = tags;
+        if (percentage !== undefined) package.percentage = percentage;
+        if (status !== undefined) package.status = status;
+        if (perDayRoi !== undefined) package.perDayRoi = perDayRoi;
+        
         await package.save();
         return res.status(200).json({ success: true, message: 'Package updated successfully', data: package });
     } catch (error) {
@@ -44,7 +56,12 @@ exports.PackageUpdate = async (req, res) => {
 exports.PackageDelete = async (req, res) => {
     const { id } = req.params;
     try {
-        const deletedPackage = await PackageModel.findByIdAndDelete(id);
+        // Try to find by custom id field first, if not found try MongoDB _id
+        let deletedPackage = await PackageModel.findOneAndDelete({ id: id });
+        if (!deletedPackage) {
+            // Fallback to MongoDB _id in case someone passes _id
+            deletedPackage = await PackageModel.findByIdAndDelete(id);
+        }
         if (!deletedPackage) return res.status(404).json({ success: false, message: 'Package not found' });
         res.status(200).json({ success: true, message: 'Package deleted successfully' });
     } catch (error) {
@@ -55,7 +72,12 @@ exports.PackageDelete = async (req, res) => {
 exports.PackageStatusUpdate = async (req, res) => {
     const { id } = req.params;
     try {
-        const updatedPackage = await PackageModel.findById(id);
+        // Try to find by custom id field first, if not found try MongoDB _id
+        let updatedPackage = await PackageModel.findOne({ id: id });
+        if (!updatedPackage) {
+            // Fallback to MongoDB _id in case someone passes _id
+            updatedPackage = await PackageModel.findById(id);
+        }
         if (!updatedPackage) return res.status(404).json({ success: false, message: 'Package not found' });
         updatedPackage.status = !updatedPackage.status;
         await updatedPackage.save();
@@ -128,12 +150,23 @@ exports.getPackageBuyers = async (req, res) => {
             });
         }
 
-        const packageData = await PackageModel.findById(packageId)
+        // Try to find by custom id field first, if not found try MongoDB _id
+        let packageData = await PackageModel.findOne({ id: packageId })
             .populate({
                 path: 'users',
                 select: 'id username email mobile account investment active createdAt',
                 options: { sort: { createdAt: -1 } }
             });
+        
+        if (!packageData) {
+            // Fallback to MongoDB _id in case someone passes _id
+            packageData = await PackageModel.findById(packageId)
+                .populate({
+                    path: 'users',
+                    select: 'id username email mobile account investment active createdAt',
+                    options: { sort: { createdAt: -1 } }
+                });
+        }
 
         if (!packageData) {
             return res.status(404).json({ 

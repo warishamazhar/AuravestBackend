@@ -23,9 +23,9 @@ const indexRouter = require('./routes/index.routes');
 require("./utils/config.db")();
 require("./utils/admin.autoregister").AdminRegisterAuto();
 require("./utils/levelIncome.calculation");
-// require("./utils/dailyCron");
+require("./utils/dailyCron");
 require("./cron/roi.cron")
-// require("./cron/daily.cron")
+require("./cron/daily.cron")
 // require("./data");
 
 const app = express();

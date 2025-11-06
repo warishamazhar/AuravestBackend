@@ -1,5 +1,6 @@
 const { distributeGenerationROI } = require("../controllers/roi.controller");
 const { IncomeModel } = require("../models/income.model");
+const { CommissionIncome } = require("../models/commission.model");
 const roiHistory = require("../models/roiHistory");
 const { UserModel } = require("../models/user.model");
 const { generateCustomId } = require("../utils/generator.uniqueid");
@@ -16,8 +17,27 @@ exports.calculateDailyROIForUsers = async () => {
     }
 
     for (let user of users) {
+      // Check if user already received Trading Profit Income today
       if (user.todayRoiCollected) {
         console.log(`❌ ROI already collected today for ${user.username}.`);
+        continue;
+      }
+
+      // Additional check: Verify if Trading Profit Income was already distributed today
+      const today = new Date();
+      today.setHours(0, 0, 0, 0);
+      const todayTradingProfit = await CommissionIncome.findOne({
+        user: user._id,
+        type: "Trading Profit Income",
+        status: "Completed",
+        createdAt: { $gte: today }
+      });
+
+      if (todayTradingProfit) {
+        console.log(`⏭️ Skipping: User ${user.username} already has Trading Profit Income record for today.`);
+        // Update flag to prevent future checks
+        user.todayRoiCollected = true;
+        await user.save();
         continue;
       }
 
