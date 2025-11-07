@@ -14,6 +14,7 @@ const livetradeRouter = require('./livetrade.routes');
 const rewardRequestRouter = require('./rewardrequest.routes');
 const notificationRouter = require('./notifications.routes');
 const fundRouter = require('./fund.routes');
+const dollarBankRouter = require('./dollarBank.routes');
 
 /* GET home page. */
 router.get('/', function(req, res, next) {
@@ -66,6 +67,8 @@ router.use('/admin/notification',notificationRouter);
 router.use('/user/notification',notificationRouter);
 // ---- NOTIFICATION ROUTE START ----
 
-
+// DOLLAR BANK ROUTES
+router.use('/dollar-bank', dollarBankRouter);
+router.use('/user/dollar-bank', dollarBankRouter);
 
 module.exports = router;

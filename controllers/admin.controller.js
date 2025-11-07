@@ -9,7 +9,8 @@ const { getDirectPartnersDownlines } = require("../utils/getteams.downline");
 const { getToken } = require("../utils/token.generator");
 const { RewardModel } = require("../models/reward.model");
 const { IncomeModel } = require("../models/income.model");
-const { encryptData } = require("../utils/encrypt.data")
+const { encryptData } = require("../utils/encrypt.data");
+const { DollarBankModel } = require("../models/dollarBank.model");
 
 exports.AdminProfile = async (req, res) => {
     try {
@@ -191,11 +192,41 @@ exports.UserCurrentIncomeHold = async (req, res) => {
         history.active.isCurrentIncomeHold = !history.active.isCurrentIncomeHold;
         await history.save();
         const message = history.active.isCurrentIncomeHold ? 'block' : 'unblock';
-        res.status(200).json({ success: true, data: history, message: `User Capital ${message}ed successfully.` })
+        res.status(200).json({ success: true, data: history, message: `User Current Income ${message}ed successfully.` })
     } catch (error) {
         res.status(500).json({ success: false, message: error.message })
     }
 }
+
+//  ----------------- CAPITAL LOCK/UNLOCK START --------------------------------
+exports.UserCapitalLock = async (req, res) => {
+    try {
+        const { id } = req.params;
+        if (!id) return res.status(500).json({ success: false, message: "ID is required." });
+        const user = await UserModel.findById(id);
+        if (!user) return res.status(500).json({ success: false, message: "User not found." });
+        
+        // Toggle capital lock status
+        user.active.isCapitalLocked = !user.active.isCapitalLocked;
+        await user.save();
+        
+        const message = user.active.isCapitalLocked ? 'locked' : 'unlocked';
+        const capitalAmount = user.investment || 0;
+        
+        res.status(200).json({ 
+            success: true, 
+            data: {
+                user: user,
+                capitalAmount: capitalAmount,
+                isCapitalLocked: user.active.isCapitalLocked
+            }, 
+            message: `User capital amount ($${capitalAmount}) has been ${message} successfully.` 
+        })
+    } catch (error) {
+        res.status(500).json({ success: false, message: error.message })
+    }
+}
+//  ----------------- CAPITAL LOCK/UNLOCK END --------------------------------
 
 exports.updateUserInfo = async (req, res) => {
     try {
@@ -340,12 +371,35 @@ exports.getInvestmentReports = async (req, res) => {
 exports.getWithdrawReports = async (req, res) => {
     try {
         const history = await TransactionModel.find({ type: "Withdrawal" }).populate({ path: "user", select: 'id username -_id' }).sort({ createdAt: -1 });
-        const total = history.reduce((total, investment) => total + investment.investment, 0);
+        
+        // Calculate totals
+        const total = history.reduce((total, investment) => total + (investment.investment || 0), 0);
+        const totalGasFee = history.reduce((total, txn) => total + (txn.gasFee || 0), 0);
+        const totalNetAmount = history.reduce((total, txn) => total + (txn.netAmount || 0), 0);
+        
+        // Today's calculations
         const startOfToday = new Date();
         startOfToday.setHours(0, 0, 0, 0);
         const todayInvestments = history.filter(txn => txn.createdAt >= startOfToday);
-        const todayTotal = todayInvestments.reduce((sum, txn) => sum + txn.investment, 0);
-        res.status(200).json({ success: true, message: "Withdrawal Reports", data: { history, total, today: todayTotal } })
+        const todayTotal = todayInvestments.reduce((sum, txn) => sum + (txn.investment || 0), 0);
+        const todayGasFee = todayInvestments.reduce((sum, txn) => sum + (txn.gasFee || 0), 0);
+        const todayNetAmount = todayInvestments.reduce((sum, txn) => sum + (txn.netAmount || 0), 0);
+        
+        res.status(200).json({ 
+            success: true, 
+            message: "Withdrawal Reports", 
+            data: { 
+                history, 
+                summary: {
+                    total: total, // Total withdrawal requests
+                    totalGasFee: totalGasFee, // Total gas fees collected
+                    totalNetAmount: totalNetAmount, // Total amount to be paid to users
+                    today: todayTotal,
+                    todayGasFee: todayGasFee,
+                    todayNetAmount: todayNetAmount
+                }
+            } 
+        })
     } catch (error) {
         res.status(500).json({ success: false, message: error.message })
     }
@@ -653,5 +707,553 @@ exports.getIncomeHistory = async (req, res) => {
         });
     }
 };
+
+// ==================== DOLLAR BANK ADMIN APIs START ====================
+
+// Get Total Dollar Bank Investment Summary
+exports.getDollarBankSummary = async (req, res) => {
+    try {
+        const allInvestments = await DollarBankModel.find({})
+            .populate({ path: "user", select: 'id username email -_id' })
+            .sort({ investmentDate: -1 });
+
+        // Calculate totals
+        const totalInvestment = allInvestments.reduce(
+            (sum, inv) => sum + (inv.investment || 0),
+            0
+        );
+        const totalProfit = allInvestments.reduce(
+            (sum, inv) => sum + (inv.profit || 0),
+            0
+        );
+        const totalAmount = allInvestments.reduce(
+            (sum, inv) => sum + (inv.totalAmount || 0),
+            0
+        );
+
+        // Status breakdown
+        const activeInvestments = allInvestments.filter(
+            (inv) => inv.status === "Active"
+        );
+        const maturedInvestments = allInvestments.filter(
+            (inv) => inv.status === "Matured"
+        );
+        const withdrawnInvestments = allInvestments.filter(
+            (inv) => inv.status === "Withdrawn"
+        );
+
+        // Active investments totals
+        const activeTotal = activeInvestments.reduce(
+            (sum, inv) => sum + (inv.totalAmount || 0),
+            0
+        );
+        const activeInvestment = activeInvestments.reduce(
+            (sum, inv) => sum + (inv.investment || 0),
+            0
+        );
+        const activeProfit = activeInvestments.reduce(
+            (sum, inv) => sum + (inv.profit || 0),
+            0
+        );
+
+        // Matured but not withdrawn
+        const currentDate = new Date();
+        const maturedButNotWithdrawn = activeInvestments.filter(
+            (inv) => currentDate >= inv.maturityDate
+        );
+        const maturedButNotWithdrawnTotal = maturedButNotWithdrawn.reduce(
+            (sum, inv) => sum + (inv.totalAmount || 0),
+            0
+        );
+
+        // Today's investments
+        const startOfToday = new Date();
+        startOfToday.setHours(0, 0, 0, 0);
+        const todayInvestments = allInvestments.filter(
+            (inv) => inv.investmentDate >= startOfToday
+        );
+        const todayTotal = todayInvestments.reduce(
+            (sum, inv) => sum + (inv.investment || 0),
+            0
+        );
+        const todayProfit = todayInvestments.reduce(
+            (sum, inv) => sum + (inv.profit || 0),
+            0
+        );
+
+        // This month's investments
+        const startOfMonth = new Date();
+        startOfMonth.setDate(1);
+        startOfMonth.setHours(0, 0, 0, 0);
+        const monthInvestments = allInvestments.filter(
+            (inv) => inv.investmentDate >= startOfMonth
+        );
+        const monthTotal = monthInvestments.reduce(
+            (sum, inv) => sum + (inv.investment || 0),
+            0
+        );
+
+        // Unique users count
+        const uniqueUsers = new Set(
+            allInvestments.map((inv) => inv.user?._id?.toString()).filter(Boolean)
+        );
+
+        res.status(200).json({
+            success: true,
+            message: "Dollar Bank Summary",
+            data: {
+                summary: {
+                    totalInvestments: allInvestments.length,
+                    totalUsers: uniqueUsers.size,
+                    totalInvestment: totalInvestment,
+                    totalProfit: totalProfit,
+                    totalAmount: totalAmount,
+                    activeInvestments: activeInvestments.length,
+                    activeInvestment: activeInvestment,
+                    activeProfit: activeProfit,
+                    activeTotal: activeTotal,
+                    maturedInvestments: maturedInvestments.length,
+                    withdrawnInvestments: withdrawnInvestments.length,
+                    maturedButNotWithdrawn: maturedButNotWithdrawn.length,
+                    maturedButNotWithdrawnTotal: maturedButNotWithdrawnTotal,
+                    todayInvestments: todayInvestments.length,
+                    todayTotal: todayTotal,
+                    todayProfit: todayProfit,
+                    monthInvestments: monthInvestments.length,
+                    monthTotal: monthTotal,
+                },
+            },
+        });
+    } catch (error) {
+        console.error("Dollar Bank Summary Error:", error);
+        res.status(500).json({ success: false, message: error.message });
+    }
+};
+
+// Get All Users Dollar Bank Investments (with user details)
+exports.getAllUsersDollarBankInvestments = async (req, res) => {
+    try {
+        const allInvestments = await DollarBankModel.find({})
+            .populate({
+                path: "user",
+                select: 'id username email mobile account investment active createdAt',
+            })
+            .populate({
+                path: "transaction",
+                select: 'id investment status createdAt',
+            })
+            .sort({ investmentDate: -1 });
+
+        // Group by user
+        const userInvestmentsMap = new Map();
+
+        allInvestments.forEach((inv) => {
+            const userId = inv.user?._id?.toString();
+            if (!userId) return;
+
+            if (!userInvestmentsMap.has(userId)) {
+                userInvestmentsMap.set(userId, {
+                    user: inv.user,
+                    investments: [],
+                    totalInvestment: 0,
+                    totalProfit: 0,
+                    totalAmount: 0,
+                    activeCount: 0,
+                    withdrawnCount: 0,
+                });
+            }
+
+            const userData = userInvestmentsMap.get(userId);
+            userData.investments.push(inv);
+            userData.totalInvestment += inv.investment || 0;
+            userData.totalProfit += inv.profit || 0;
+            userData.totalAmount += inv.totalAmount || 0;
+
+            if (inv.status === "Active") {
+                userData.activeCount++;
+            } else if (inv.status === "Withdrawn") {
+                userData.withdrawnCount++;
+            }
+        });
+
+        // Convert map to array
+        const usersInvestments = Array.from(userInvestmentsMap.values());
+
+        // Calculate overall totals
+        const totalUsers = usersInvestments.length;
+        const overallTotalInvestment = usersInvestments.reduce(
+            (sum, user) => sum + user.totalInvestment,
+            0
+        );
+        const overallTotalProfit = usersInvestments.reduce(
+            (sum, user) => sum + user.totalProfit,
+            0
+        );
+        const overallTotalAmount = usersInvestments.reduce(
+            (sum, user) => sum + user.totalAmount,
+            0
+        );
+
+        res.status(200).json({
+            success: true,
+            message: "All Users Dollar Bank Investments",
+            data: {
+                usersInvestments: usersInvestments,
+                summary: {
+                    totalUsers: totalUsers,
+                    totalInvestments: allInvestments.length,
+                    overallTotalInvestment: overallTotalInvestment,
+                    overallTotalProfit: overallTotalProfit,
+                    overallTotalAmount: overallTotalAmount,
+                },
+            },
+        });
+    } catch (error) {
+        console.error("All Users Dollar Bank Investments Error:", error);
+        res.status(500).json({ success: false, message: error.message });
+    }
+};
+
+// Get Specific User's Dollar Bank Investments
+exports.getUserDollarBankInvestments = async (req, res) => {
+    try {
+        const { userId } = req.params;
+
+        if (!userId) {
+            return res.status(400).json({
+                success: false,
+                message: "User ID is required.",
+            });
+        }
+
+        // Find user by ID or username
+        const user = await UserModel.findOne({
+            $or: [{ _id: userId }, { id: userId }, { username: userId }],
+        });
+
+        if (!user) {
+            return res.status(404).json({
+                success: false,
+                message: "User not found.",
+            });
+        }
+
+        const investments = await DollarBankModel.find({ user: user._id })
+            .populate({
+                path: "transaction",
+                select: 'id investment status createdAt',
+            })
+            .sort({ investmentDate: -1 });
+
+        // Calculate totals
+        const totalInvestment = investments.reduce(
+            (sum, inv) => sum + (inv.investment || 0),
+            0
+        );
+        const totalProfit = investments.reduce(
+            (sum, inv) => sum + (inv.profit || 0),
+            0
+        );
+        const totalAmount = investments.reduce(
+            (sum, inv) => sum + (inv.totalAmount || 0),
+            0
+        );
+
+        // Status breakdown
+        const activeInvestments = investments.filter(
+            (inv) => inv.status === "Active"
+        );
+        const withdrawnInvestments = investments.filter(
+            (inv) => inv.status === "Withdrawn"
+        );
+
+        // Check matured investments
+        const currentDate = new Date();
+        const maturedInvestments = investments.filter(
+            (inv) =>
+                inv.status === "Active" && currentDate >= inv.maturityDate
+        );
+
+        res.status(200).json({
+            success: true,
+            message: "User Dollar Bank Investments",
+            data: {
+                user: {
+                    id: user.id,
+                    username: user.username,
+                    email: user.email,
+                    investment: user.investment,
+                },
+                investments: investments,
+                summary: {
+                    totalInvestments: investments.length,
+                    totalInvestment: totalInvestment,
+                    totalProfit: totalProfit,
+                    totalAmount: totalAmount,
+                    activeInvestments: activeInvestments.length,
+                    withdrawnInvestments: withdrawnInvestments.length,
+                    maturedInvestments: maturedInvestments.length,
+                },
+            },
+        });
+    } catch (error) {
+        console.error("User Dollar Bank Investments Error:", error);
+        res.status(500).json({ success: false, message: error.message });
+    }
+};
+
+// Get Dollar Bank Withdrawal Requests (Admin)
+exports.getDollarBankWithdrawalRequests = async (req, res) => {
+    try {
+        // Find all Dollar Bank investments that have been withdrawn (status = "Withdrawn")
+        // These are the withdrawal requests
+        const withdrawnInvestments = await DollarBankModel.find({
+            status: "Withdrawn",
+            withdrawalDate: { $exists: true, $ne: null }
+        })
+            .populate({
+                path: "user",
+                select: 'id username email mobile account investment active',
+            })
+            .populate({
+                path: "transaction",
+                select: 'id investment status createdAt gasFee netAmount clientAddress type',
+            })
+            .sort({ withdrawalDate: -1 });
+
+        // Build withdrawal requests array
+        const withdrawalRequests = [];
+        
+        for (const investment of withdrawnInvestments) {
+            // Get the related withdrawal transaction
+            let relatedTransaction = investment.transaction;
+            
+            // If transaction is not populated or doesn't exist, find it
+            if (!relatedTransaction || !relatedTransaction._id) {
+                // Try to find transaction by matching user and amount
+                relatedTransaction = await TransactionModel.findOne({
+                    user: investment.user._id,
+                    type: "Withdrawal",
+                    investment: investment.totalAmount,
+                    status: { $in: ["Processing", "Completed", "Cancelled"] }
+                })
+                .sort({ createdAt: -1 })
+                .select('id investment status createdAt gasFee netAmount clientAddress type');
+            }
+
+            // Calculate gas fee and net amount if not in transaction
+            const gasFee = relatedTransaction?.gasFee || (investment.totalAmount * 0.04);
+            const netAmount = relatedTransaction?.netAmount || (investment.totalAmount - gasFee);
+
+            withdrawalRequests.push({
+                investmentId: investment.id,
+                investment: investment.investment,
+                profit: investment.profit,
+                totalAmount: investment.totalAmount,
+                investmentDate: investment.investmentDate,
+                maturityDate: investment.maturityDate,
+                withdrawalDate: investment.withdrawalDate,
+                user: investment.user,
+                transaction: relatedTransaction,
+                transactionId: relatedTransaction?._id || null,
+                gasFee: gasFee,
+                netAmount: netAmount,
+                status: relatedTransaction?.status || "Processing",
+                walletAddress: relatedTransaction?.clientAddress || null,
+            });
+        }
+
+        // Calculate totals
+        const totalRequests = withdrawalRequests.length;
+        const totalAmount = withdrawalRequests.reduce(
+            (sum, req) => sum + (req.totalAmount || 0),
+            0
+        );
+        const totalGasFee = withdrawalRequests.reduce(
+            (sum, req) => sum + (req.gasFee || 0),
+            0
+        );
+        const totalNetAmount = withdrawalRequests.reduce(
+            (sum, req) => sum + (req.netAmount || 0),
+            0
+        );
+
+        // Today's withdrawal requests
+        const startOfToday = new Date();
+        startOfToday.setHours(0, 0, 0, 0);
+        const todayRequests = withdrawalRequests.filter(
+            (req) => req.withdrawalDate && new Date(req.withdrawalDate) >= startOfToday
+        );
+        const todayTotal = todayRequests.reduce(
+            (sum, req) => sum + (req.totalAmount || 0),
+            0
+        );
+
+        // Pending requests (status = "Processing")
+        const pendingRequests = withdrawalRequests.filter(
+            (req) => req.status === "Processing"
+        );
+        const pendingTotal = pendingRequests.reduce(
+            (sum, req) => sum + (req.totalAmount || 0),
+            0
+        );
+
+        res.status(200).json({
+            success: true,
+            message: "Dollar Bank withdrawal requests retrieved successfully.",
+            data: {
+                withdrawalRequests: withdrawalRequests,
+                summary: {
+                    totalRequests: totalRequests,
+                    totalAmount: totalAmount,
+                    totalGasFee: totalGasFee,
+                    totalNetAmount: totalNetAmount,
+                    pendingRequests: pendingRequests.length,
+                    pendingTotal: pendingTotal,
+                    todayRequests: todayRequests.length,
+                    todayTotal: todayTotal,
+                },
+            },
+        });
+    } catch (error) {
+        console.error("Dollar Bank Withdrawal Requests Error:", error);
+        res.status(500).json({ success: false, message: error.message });
+    }
+};
+
+// Approve/Reject Dollar Bank Withdrawal Request (Admin)
+exports.approveRejectDollarBankWithdrawal = async (req, res) => {
+    try {
+        const { transactionId, status } = req.body;
+
+        // Validate input
+        if (!transactionId || !status) {
+            return res.status(400).json({
+                success: false,
+                message: "Transaction ID and Status are required.",
+            });
+        }
+
+        if (!["Completed", "Cancelled"].includes(status)) {
+            return res.status(400).json({
+                success: false,
+                message: "Status must be either 'Completed' or 'Cancelled'.",
+            });
+        }
+
+        // Find the withdrawal transaction
+        const withdrawalTransaction = await TransactionModel.findById(transactionId)
+            .populate({
+                path: "user",
+                select: 'id username email mobile account investment active',
+            });
+
+        if (!withdrawalTransaction) {
+            return res.status(404).json({
+                success: false,
+                message: "Withdrawal transaction not found.",
+            });
+        }
+
+        // Check if it's a withdrawal transaction
+        if (withdrawalTransaction.type !== "Withdrawal") {
+            return res.status(400).json({
+                success: false,
+                message: "This is not a withdrawal transaction.",
+            });
+        }
+
+        // Find the related Dollar Bank investment
+        // Match by user and amount (totalAmount)
+        const dollarBankInvestment = await DollarBankModel.findOne({
+            user: withdrawalTransaction.user._id,
+            totalAmount: withdrawalTransaction.investment,
+            status: "Withdrawn",
+        });
+
+        if (!dollarBankInvestment) {
+            return res.status(404).json({
+                success: false,
+                message: "Dollar Bank investment not found for this withdrawal.",
+            });
+        }
+
+        const user = withdrawalTransaction.user;
+        const incomeDetail = await IncomeModel.findById(user.incomeDetails, {
+            "income.currentIncome": 1,
+            withdrawal: 1,
+        });
+
+        if (!incomeDetail) {
+            return res.status(404).json({
+                success: false,
+                message: "Income details not found.",
+            });
+        }
+
+        if (status === "Completed") {
+            // Approve withdrawal
+            withdrawalTransaction.status = "Completed";
+            // Dollar Bank investment remains "Withdrawn"
+            // Note: Admin should transfer netAmount to user's wallet
+            // The gas fee (4%) is kept by admin
+
+        } else if (status === "Cancelled") {
+            // Reject withdrawal
+            withdrawalTransaction.status = "Cancelled";
+            
+            // Revert Dollar Bank investment status
+            // Check if investment is still within maturity period
+            const currentDate = new Date();
+            if (currentDate >= dollarBankInvestment.maturityDate) {
+                dollarBankInvestment.status = "Matured"; // Investment matured but not withdrawn
+            } else {
+                dollarBankInvestment.status = "Active"; // Investment still active
+            }
+            dollarBankInvestment.withdrawalDate = null;
+
+            // Revert the amount from current income
+            // We added totalAmount when withdrawal was requested, now remove it
+            incomeDetail.income.currentIncome -= dollarBankInvestment.totalAmount;
+            
+            // Remove from withdrawal history
+            const withdrawalIndex = incomeDetail.withdrawal.history.indexOf(withdrawalTransaction._id);
+            if (withdrawalIndex > -1) {
+                incomeDetail.withdrawal.history.splice(withdrawalIndex, 1);
+            }
+        }
+
+        // Save everything
+        await withdrawalTransaction.save();
+        await dollarBankInvestment.save();
+        await incomeDetail.save();
+
+        res.status(200).json({
+            success: true,
+            message: `Dollar Bank withdrawal request ${status === "Completed" ? "approved" : "rejected"} successfully.`,
+            data: {
+                transactionId: withdrawalTransaction._id,
+                investmentId: dollarBankInvestment.id,
+                status: withdrawalTransaction.status,
+                totalAmount: dollarBankInvestment.totalAmount,
+                gasFee: withdrawalTransaction.gasFee || 0,
+                netAmount: withdrawalTransaction.netAmount || 0,
+                user: {
+                    id: user.id,
+                    username: user.username,
+                    email: user.email,
+                },
+                note: status === "Completed" 
+                    ? `Transfer net amount of $${withdrawalTransaction.netAmount || 0} to user. Gas fee of $${withdrawalTransaction.gasFee || 0} is retained by admin.`
+                    : "Withdrawal rejected. Amount returned to Dollar Bank investment.",
+            },
+        });
+    } catch (error) {
+        console.error("Dollar Bank Withdrawal Approve/Reject Error:", error);
+        res.status(500).json({ success: false, message: error.message });
+    }
+};
+
+// ==================== DOLLAR BANK ADMIN APIs END ====================
 
 

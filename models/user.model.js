@@ -121,6 +121,10 @@ const userSchema = new mongoose.Schema({
         isCurrentIncomeHold:{
             type: Boolean,
             default: false
+        },
+        isCapitalLocked:{
+            type: Boolean,
+            default: true  // Capital amount locked by default
         }
     },
     lastCalculation: {

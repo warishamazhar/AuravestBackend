@@ -9,6 +9,14 @@ const transactionSchema = new mongoose.Schema({
         type:Number,
         default:0
     },
+    gasFee:{
+        type:Number,
+        default:0
+    },
+    netAmount:{
+        type:Number,
+        default:0
+    },
     percentage:{
         type:Number,
         default:0

@@ -61,6 +61,8 @@ exports.WalletInvestmentRequest = async (req, res) => {
     user.transactions.push(newTransaction._id);
     user.packages.push(packageFind._id);
     user.investment += amountNumber;
+    // Automatically lock capital amount when investment is made
+    user.active.isCapitalLocked = true;
     packageFind.users.push(user._id);
     await packageFind.save();
     if (!user.active.isActive) {
@@ -182,13 +184,28 @@ exports.WalletWithdrawalRequest = async (req, res) => {
         .status(403)
         .json({ success: false, message: "Maximum withdrawal amount is $500." });
 
-    // Check if user has enough balance
-    if (incomeDetail.income.currentIncome < amountNumber)
+    // Calculate withdrawable amount (exclude locked capital if locked)
+    const capitalAmount = user.investment || 0;
+    const currentIncome = incomeDetail.income.currentIncome || 0;
+    let withdrawableAmount = currentIncome;
+    
+    // If capital is locked, exclude capital amount from withdrawable balance
+    if (user.active.isCapitalLocked && capitalAmount > 0) {
+      withdrawableAmount = currentIncome - capitalAmount;
+      if (withdrawableAmount < 0) withdrawableAmount = 0;
+    }
+
+    // Check if user has enough withdrawable balance
+    if (withdrawableAmount < amountNumber) {
+      const lockedMessage = user.active.isCapitalLocked 
+        ? ` Your capital amount of $${capitalAmount} is locked. Only $${withdrawableAmount.toFixed(2)} is available for withdrawal.`
+        : "";
       return res.status(409).json({
         success: false,
         message:
-          "Insufficient balance. Please try again with an amount within your available limit.",
+          `Insufficient balance. Please try again with an amount within your available limit.${lockedMessage}`,
       });
+    }
 
     // Check 3x initial investment limit
     const maxWithdrawLimit = user.investment * 3;
@@ -201,6 +218,11 @@ exports.WalletWithdrawalRequest = async (req, res) => {
       });
     }
 
+    // Calculate gas fee (4% of total amount)
+    const gasFeePercentage = 4;
+    const gasFee = (amountNumber * gasFeePercentage) / 100;
+    const netAmount = amountNumber - gasFee;
+
     // Generate transaction
     const id = await generateCustomId({ prefix: "YMK-TX", min: 10, max: 10 });
     const newWith = new TransactionModel({
@@ -209,7 +231,9 @@ exports.WalletWithdrawalRequest = async (req, res) => {
       mainAddress: process.env.WALLET_ADDRESS,
       percentage: 10,
       role: "USER",
-      investment: amountNumber,
+      investment: amountNumber, // Total amount requested
+      gasFee: gasFee, // Gas fee (4% of total)
+      netAmount: netAmount, // Amount user will receive (total - gas fee)
       user: user._id,
       status: "Processing",
       type: "Withdrawal",
@@ -228,6 +252,12 @@ exports.WalletWithdrawalRequest = async (req, res) => {
       success: true,
       message:
         "Your withdrawal request has been placed successfully. Settlement will be done within 24 hours.",
+      data: {
+        totalAmount: amountNumber,
+        gasFee: gasFee,
+        netAmount: netAmount,
+        transactionId: newWith._id,
+      },
     });
   } catch (error) {
     console.error(error);
@@ -242,19 +272,21 @@ exports.WalletWithdrawalAccepted = async (req, res) => {
     if (!id || !status)
       return res
         .status(500)
-        .json({ success: false, message: "Amount & Status are required." });
+        .json({ success: false, message: "ID & Status are required." });
     const newWith = await TransactionModel.findById(id);
     if (!newWith)
-      res.status(500).json({ success: false, message: "TX does not exist." });
+      return res.status(500).json({ success: false, message: "TX does not exist." });
     const user = await UserModel.findById(newWith.user);
     const incomeDetail = await IncomeModel.findById(user.incomeDetails, {
       "income.currentIncome": 1,
       withdrawal: 1,
     });
     if (!user)
-      res.status(500).json({ success: false, message: "User does not exist." });
+      return res.status(500).json({ success: false, message: "User does not exist." });
     if (status === "Completed") {
       newWith.status = "Completed";
+      // Note: Admin should transfer netAmount (not full investment amount)
+      // The gas fee (4%) is kept by admin
     } else if (status === "Cancelled") {
       newWith.status = "Cancelled";
       incomeDetail.withdrawal.amount -= Number(newWith.investment);
@@ -262,9 +294,17 @@ exports.WalletWithdrawalAccepted = async (req, res) => {
     }
     await incomeDetail.save();
     await newWith.save();
-    res
-      .status(201)
-      .json({ success: true, message: `Withdrawal ${status} Successful.` });
+    res.status(201).json({ 
+      success: true, 
+      message: `Withdrawal ${status} Successful.`,
+      data: {
+        totalAmount: newWith.investment,
+        gasFee: newWith.gasFee || 0,
+        netAmount: newWith.netAmount || 0,
+        status: newWith.status,
+        note: status === "Completed" ? `Transfer net amount of $${newWith.netAmount || newWith.investment} to user. Gas fee of $${newWith.gasFee || 0} is retained by admin.` : "Withdrawal cancelled. Full amount returned to user balance."
+      }
+    });
   } catch (error) {
     console.error(error);
     res.status(500).json({ success: false, message: error.message });

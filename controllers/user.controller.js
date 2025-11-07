@@ -276,23 +276,54 @@ exports.getWithdrawalReports = async (req, res) => {
       user: req.user._id,
       type: "Withdrawal",
     }).sort({ createdAt: -1 });
-    const totalIncome = history.reduce(
-      (total, investment) => total + investment.investment,
+    
+    // Calculate totals
+    const totalAmount = history.reduce(
+      (total, investment) => total + (investment.investment || 0),
       0
     );
+    const totalGasFee = history.reduce(
+      (total, txn) => total + (txn.gasFee || 0),
+      0
+    );
+    const totalNetAmount = history.reduce(
+      (total, txn) => total + (txn.netAmount || 0),
+      0
+    );
+    
+    // Today's calculations
     const startOfToday = new Date();
     startOfToday.setHours(0, 0, 0, 0);
     const todayInvestments = history.filter(
       (txn) => txn.createdAt >= startOfToday
     );
     const todayTotal = todayInvestments.reduce(
-      (sum, txn) => sum + txn.investment,
+      (sum, txn) => sum + (txn.investment || 0),
       0
     );
+    const todayGasFee = todayInvestments.reduce(
+      (sum, txn) => sum + (txn.gasFee || 0),
+      0
+    );
+    const todayNetAmount = todayInvestments.reduce(
+      (sum, txn) => sum + (txn.netAmount || 0),
+      0
+    );
+    
     res.status(200).json({
       success: true,
       message: "Withdrawal History",
-      data: { history, totalIncome, todayTotal },
+      data: { 
+        history, 
+        summary: {
+          totalAmount: totalAmount, // Total withdrawal requests
+          totalGasFee: totalGasFee, // Total gas fees paid
+          totalNetAmount: totalNetAmount, // Total amount received/expected
+          todayTotal: todayTotal,
+          todayGasFee: todayGasFee,
+          todayNetAmount: todayNetAmount
+        }
+      },
     });
   } catch (error) {
     console.log(error);
@@ -892,6 +923,8 @@ exports.PackageInvestment = async (req, res) => {
 
     // ✅ Update user investment
     user.investment = (user.investment || 0) + amountNumber;
+    // Automatically lock capital amount when investment is made
+    user.active.isCapitalLocked = true;
     await user.save({ session });
 
     // ✅ Save transaction
@@ -1065,6 +1098,128 @@ exports.getTransaction = async (req, res) => {
     res.status(500).json({
       success: false,
       message: "Failed to fetch transactions",
+      error: error.message,
+    });
+  }
+};
+
+// Get All Team Transactions (User + All Downlines)
+exports.getAllTransactions = async (req, res) => {
+  try {
+    const userId = req.user._id;
+
+    // Get all downline user IDs (includes user's own ID)
+    const { downlineUserIds } = await getDownlineArray({
+      userId,
+      listShow: false,
+    });
+
+    if (!downlineUserIds || downlineUserIds.length === 0) {
+      return res.status(200).json({
+        success: true,
+        message: "Team transactions retrieved successfully.",
+        data: {
+          transactions: [],
+          summary: {
+            totalTransactions: 0,
+            totalDeposits: 0,
+            totalWithdrawals: 0,
+            totalAmount: 0,
+            teamMembers: 0,
+          },
+        },
+      });
+    }
+
+    // Get all transactions for team (user + all downlines)
+    const transactions = await TransactionModel.find({
+      user: { $in: downlineUserIds },
+    })
+      .populate({
+        path: "user",
+        select: "id username email account investment active",
+      })
+      .populate({
+        path: "package",
+        select: "title minAmount maxAmount percentage",
+      })
+      .sort({ createdAt: -1 });
+
+    // Calculate summary
+    const totalTransactions = transactions.length;
+    const deposits = transactions.filter((t) => t.type === "Deposit");
+    const withdrawals = transactions.filter((t) => t.type === "Withdrawal");
+
+    const totalDeposits = deposits.reduce(
+      (sum, t) => sum + (t.investment || 0),
+      0
+    );
+    const totalWithdrawals = withdrawals.reduce(
+      (sum, t) => sum + (t.investment || 0),
+      0
+    );
+    const totalAmount = totalDeposits - totalWithdrawals;
+
+    // Group by user
+    const transactionsByUser = {};
+    transactions.forEach((txn) => {
+      const userId = txn.user?._id?.toString() || "unknown";
+      if (!transactionsByUser[userId]) {
+        transactionsByUser[userId] = {
+          user: txn.user,
+          transactions: [],
+          totalDeposits: 0,
+          totalWithdrawals: 0,
+          transactionCount: 0,
+        };
+      }
+      transactionsByUser[userId].transactions.push(txn);
+      transactionsByUser[userId].transactionCount++;
+      if (txn.type === "Deposit") {
+        transactionsByUser[userId].totalDeposits += txn.investment || 0;
+      } else if (txn.type === "Withdrawal") {
+        transactionsByUser[userId].totalWithdrawals += txn.investment || 0;
+      }
+    });
+
+    // Today's transactions
+    const startOfToday = new Date();
+    startOfToday.setHours(0, 0, 0, 0);
+    const todayTransactions = transactions.filter(
+      (txn) => new Date(txn.createdAt) >= startOfToday
+    );
+    const todayDeposits = todayTransactions
+      .filter((t) => t.type === "Deposit")
+      .reduce((sum, t) => sum + (t.investment || 0), 0);
+    const todayWithdrawals = todayTransactions
+      .filter((t) => t.type === "Withdrawal")
+      .reduce((sum, t) => sum + (t.investment || 0), 0);
+
+    res.status(200).json({
+      success: true,
+      message: "Team transactions retrieved successfully.",
+      data: {
+        transactions: transactions,
+        transactionsByUser: Object.values(transactionsByUser),
+        summary: {
+          totalTransactions: totalTransactions,
+          totalDeposits: totalDeposits,
+          totalWithdrawals: totalWithdrawals,
+          totalAmount: totalAmount,
+          teamMembers: downlineUserIds.length,
+          todayTransactions: todayTransactions.length,
+          todayDeposits: todayDeposits,
+          todayWithdrawals: todayWithdrawals,
+          depositsCount: deposits.length,
+          withdrawalsCount: withdrawals.length,
+        },
+      },
+    });
+  } catch (error) {
+    console.error("❌ Error in getAllTransactions:", error.message);
+    res.status(500).json({
+      success: false,
+      message: "Failed to fetch team transactions",
       error: error.message,
     });
   }

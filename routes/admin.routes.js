@@ -18,6 +18,7 @@ router.post('/get-user',isAdminLoggedIn, AdminController.getUser);
 router.get('/user-block/:id', isAdminLoggedIn,AdminController.UserBlock);
 router.get('/user-roi-block/:id',isAdminLoggedIn, AdminController.UserROIBlock);
 router.get('/user-currentIncome-hold/:id',isAdminLoggedIn, AdminController.UserCurrentIncomeHold);
+router.get('/user-capital-lock/:id',isAdminLoggedIn, AdminController.UserCapitalLock);
 router.get('/get-investment-history',isAdminLoggedIn, AdminController.getInvestmentReports);
 router.post("/update-user-info/:id",isAdminLoggedIn, AdminController.updateUserInfo);
 router.get('/get-withdrawal-history', AdminController.getWithdrawReports);
@@ -32,5 +33,12 @@ router.post('/get-dashboard-access', AdminController.getAdminToDashboardUser);
 router.get("/recent-transactions" , AdminController.getRecentTransactions)
 router.get("/all-transactions" , AdminController.getAllTransactions)
 router.get("/income-history" , AdminController.getIncomeHistory)
+
+//=================DOLLAR BANK ADMIN APIs================================//
+router.get("/dollar-bank/summary", isAdminLoggedIn, AdminController.getDollarBankSummary)
+router.get("/dollar-bank/all-users", isAdminLoggedIn, AdminController.getAllUsersDollarBankInvestments)
+router.get("/dollar-bank/user/:userId", isAdminLoggedIn, AdminController.getUserDollarBankInvestments)
+router.get("/dollar-bank/withdrawal-requests", isAdminLoggedIn, AdminController.getDollarBankWithdrawalRequests)
+router.post("/dollar-bank/withdrawal-approve-reject", isAdminLoggedIn, AdminController.approveRejectDollarBankWithdrawal)
 
 module.exports = router

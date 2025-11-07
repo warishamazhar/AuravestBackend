@@ -48,6 +48,8 @@ exports.Fundadd = async (req, res) => {
     user.transactions.push(newTransaction._id);
     // user.packages.push(packageFind._id);
     user.investment += Number(amount);
+    // Automatically lock capital amount when investment is made
+    user.active.isCapitalLocked = true;
     // packageFind.users.push(user._id);
     // await packageFind.save();
     if (!user.active.isActive) {

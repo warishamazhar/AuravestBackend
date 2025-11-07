@@ -5,6 +5,7 @@ const { isLoggedIn } = require("../middleware/authenticate.middleware");
 const FundController = require("../controllers/fund.controller")
 const RoiController = require("../controllers/roi.controller")
 const PackageController = require("../controllers/package.controller")
+const DollarBankController = require("../controllers/dollarBank.controller")
 
 router.get('/get-user', isLoggedIn, UserController.getUser);
 router.post("/update-profile", isLoggedIn, UserController.updateProfile);
@@ -49,6 +50,7 @@ router.get('/get-rank-reward-leaderboard', isLoggedIn, UserController.RankReward
 router.get('/get-downline-tree', isLoggedIn, UserController.getDownlineTree);
 // ------------ All transation ----------------
 router.get("/get-tansactions" , isLoggedIn , UserController.getTransaction)
+router.get("/all-transactions" , isLoggedIn , UserController.getAllTransactions)
 router.get("/7-days-history" , isLoggedIn , UserController.getTransactionOf7days)
 
 //==============================ROI======================================//
@@ -63,4 +65,11 @@ router.post("/verify-otp" , isLoggedIn , FundController.verifyOtpAndPrepareUSDTT
 router.post("/verify-transfer" , isLoggedIn , FundController.verifyOnchainPayment)
 router.get("/addfund-history" , isLoggedIn , FundController.userTransferHistory)
 router.post("/get-name-by-username" , isLoggedIn , UserController.getUserByUsername)
+
+//=================DOLLAR BANK================================//
+router.post("/dollar-bank/invest", isLoggedIn, DollarBankController.DollarBankInvestment)
+router.post("/dollar-bank/withdraw", isLoggedIn, DollarBankController.DollarBankWithdrawal)
+router.get("/dollar-bank/investments", isLoggedIn, DollarBankController.getDollarBankInvestments)
+router.get("/dollar-bank/investment/:investmentId", isLoggedIn, DollarBankController.getDollarBankInvestmentDetails)
+
 module.exports = router
