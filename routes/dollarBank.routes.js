@@ -5,6 +5,7 @@ const { isLoggedIn, isAdminLoggedIn } = require("../middleware/authenticate.midd
 
 //=================DOLLAR BANK USER APIs================================//
 router.post("/invest", isLoggedIn, DollarBankController.DollarBankInvestment)
+router.post("/invest-from-withdrawal-wallet", isLoggedIn, DollarBankController.TransferFromWithdrawalWalletToDollarBank)
 router.post("/withdraw", isLoggedIn, DollarBankController.DollarBankWithdrawal)
 router.get("/investments", isLoggedIn, DollarBankController.getDollarBankInvestments)
 router.get("/my-investments", isLoggedIn, DollarBankController.getDollarBankInvestments)

@@ -379,3 +379,142 @@ exports.getDollarBankInvestmentDetails = async (req, res) => {
   }
 };
 
+// Transfer from Withdrawal Wallet to Dollar Bank
+exports.TransferFromWithdrawalWalletToDollarBank = async (req, res) => {
+  try {
+    const { amount } = req.body;
+
+    // Validate input
+    if (!amount || amount <= 0) {
+      return res.status(400).json({
+        success: false,
+        message: "Amount is required and must be greater than 0.",
+      });
+    }
+
+    const amountNumber = Number(amount);
+
+    // Minimum investment validation
+    if (amountNumber < 100) {
+      return res.status(400).json({
+        success: false,
+        message: "Minimum investment amount is $100.",
+      });
+    }
+
+    const user = await UserModel.findById(req.user._id);
+    if (!user) {
+      return res.status(404).json({
+        success: false,
+        message: "User does not exist.",
+      });
+    }
+
+    // Get income details
+    const incomeDetail = await IncomeModel.findById(user.incomeDetails);
+    if (!incomeDetail) {
+      return res.status(404).json({
+        success: false,
+        message: "Income details not found.",
+      });
+    }
+
+    // Check withdrawal wallet balance (currentIncome)
+    const withdrawalWalletBalance = incomeDetail.income.currentIncome;
+    
+    if (withdrawalWalletBalance < amountNumber) {
+      return res.status(409).json({
+        success: false,
+        message: `Insufficient withdrawal wallet balance. Available balance: $${withdrawalWalletBalance.toFixed(2)}. Please try again with an amount within your available limit.`,
+        availableBalance: withdrawalWalletBalance,
+      });
+    }
+
+    // Check if capital is locked and calculate available balance
+    let withdrawableAmount = withdrawalWalletBalance;
+    if (user.active.isCapitalLocked) {
+      const capitalAmount = user.investment || 0;
+      withdrawableAmount = withdrawalWalletBalance - capitalAmount;
+      if (withdrawableAmount < 0) withdrawableAmount = 0;
+      
+      if (withdrawableAmount < amountNumber) {
+        return res.status(409).json({
+          success: false,
+          message: `Insufficient withdrawable balance. Your capital amount of $${capitalAmount.toFixed(2)} is locked. Available withdrawable balance: $${withdrawableAmount.toFixed(2)}.`,
+          availableBalance: withdrawableAmount,
+          lockedCapital: capitalAmount,
+        });
+      }
+    }
+
+    // Calculate profit (15% of investment)
+    const profitPercentage = 15;
+    const profit = (amountNumber * profitPercentage) / 100;
+    const totalAmount = amountNumber + profit;
+
+    // Calculate maturity date (1 year from now)
+    const investmentDate = new Date();
+    const maturityDate = new Date(investmentDate);
+    maturityDate.setFullYear(maturityDate.getFullYear() + 1);
+
+    // Generate transaction ID
+    const transactionId = generateCustomId({ prefix: "YMK-TX", min: 10, max: 10 });
+    
+    // Create transaction record
+    const newTransaction = new TransactionModel({
+      id: transactionId,
+      user: user._id,
+      investment: amountNumber,
+      clientAddress: user.account || "Dollar Bank Investment",
+      mainAddress: process.env.WALLET_ADDRESS || "Dollar Bank",
+      role: "USER",
+      type: "Deposit",
+      status: "Completed",
+    });
+
+    // Create Dollar Bank investment record
+    const bankId = generateCustomId({ prefix: "DB", min: 10, max: 10 });
+    const dollarBankInvestment = new DollarBankModel({
+      id: bankId,
+      user: user._id,
+      investment: amountNumber,
+      profit: profit,
+      totalAmount: totalAmount,
+      investmentDate: investmentDate,
+      maturityDate: maturityDate,
+      status: "Active",
+      transaction: newTransaction._id,
+    });
+
+    // Deduct amount from withdrawal wallet (currentIncome)
+    incomeDetail.income.currentIncome -= amountNumber;
+
+    // Save everything
+    await newTransaction.save();
+    await dollarBankInvestment.save();
+    user.transactions.push(newTransaction._id);
+    await user.save();
+    await incomeDetail.save();
+
+    res.status(201).json({
+      success: true,
+      message: "Funds transferred from withdrawal wallet to Dollar Bank successfully. Your amount is locked for 1 year with 15% profit.",
+      data: {
+        investmentId: bankId,
+        investment: amountNumber,
+        profit: profit,
+        totalAmount: totalAmount,
+        investmentDate: investmentDate,
+        maturityDate: maturityDate,
+        status: "Active",
+        source: "Withdrawal Wallet",
+        remainingWithdrawalBalance: incomeDetail.income.currentIncome,
+        note: "You can withdraw this amount only after 1 year from investment date.",
+      },
+    });
+  } catch (error) {
+    console.error(error);
+    res.status(500).json({ success: false, message: error.message });
+  }
+};
+

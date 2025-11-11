@@ -1031,51 +1031,45 @@ exports.getMyTeams = async (req, res) => {
   try {
     const userId = req.user._id;
 
-    // Helper function: recursively get all downlines with levels
-    const getDownlines = async (ids, level = 1, levels = {}) => {
-      if (!ids.length) return levels;
+    // Use the existing getDownlineArray utility function to get all downlines
+    const downlineData = await getDownlineArray({ 
+      userId: userId, 
+      listShow: true, 
+      maxLength: Infinity 
+    });
 
-      const users = await UserModel.find({ _id: { $in: ids } })
-        .select(
-          "username email account investment active createdAt leftChild rightChild"
-        )
-        .lean();
-
-      if (!users.length) return levels;
-
-      levels[level] = users; // store this level’s users
-
-      const nextLevelIds = [];
-      for (let user of users) {
-        if (user.leftChild) nextLevelIds.push(user.leftChild);
-        if (user.rightChild) nextLevelIds.push(user.rightChild);
-      }
-
-      if (nextLevelIds.length > 0) {
-        await getDownlines(nextLevelIds, level + 1, levels);
-      }
-
-      return levels;
-    };
-
-    const levels = await getDownlines([userId]);
-    delete levels[1]; // remove the main user from list (we want only downlines)
-
-    // Flatten all downline users into one array
-    const allDownlines = Object.values(levels).flat();
+    // Format the downline data for response
+    const formattedDownlines = downlineData.downline.map(user => ({
+      _id: user._id,
+      id: user.id,
+      username: user.username,
+      walletAddress: user.account || null, // account is a string (wallet address)
+      investment: user.investment || 0,
+      position: user.position || null,
+      active: user.active,
+      referralLink: user.referralLink || null,
+      createdAt: user.createdAt,
+      level: user.level || 0
+    }));
 
     return res.status(200).json({
       success: true,
       message: "Team downlines fetched successfully",
-      totalTeamUsers: allDownlines.length,
-      // levels: levels,
-      allDownlines, // full list of all users under you
+      data: {
+        totalTeamUsers: downlineData.total,
+        totalActive: downlineData.totalActive,
+        totalInactive: downlineData.totalInactive,
+        leftTeam: downlineData.left.length,
+        rightTeam: downlineData.right.length,
+        downlines: formattedDownlines
+      }
     });
   } catch (err) {
     console.error("❌ getMyTeams Error:", err.message);
     return res.status(500).json({
       success: false,
       message: "Server error",
+      error: err.message
     });
   }
 };

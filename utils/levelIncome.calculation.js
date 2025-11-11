@@ -10,6 +10,9 @@ const { NumberFixed } = require("./NumberFixed");
 const cron = require("node-cron");
 const moment = require("moment-timezone");
 
+// Excluded user IDs - these users and their referrals will not receive referral income
+const EXCLUDED_USER_IDS = ['AUV0506884', 'AUV7210166', 'AUV6645644'];
+
 
 
 
@@ -154,12 +157,26 @@ const levelIncomeCalculate = async ({ userId, amount, levelPercentages = levelIn
     try {
         const user = await UserModel.findById(userId);
         if (!user) return;
+        
+        // Skip if the investing user is in excluded list - their investments won't generate referral income
+        if (user.id && EXCLUDED_USER_IDS.includes(user.id)) {
+            console.log(`⏭️ Skipping referral income calculation: User ${user.id} (${user.username}) is excluded from referral income`);
+            return;
+        }
+        
         let currentUser = user;
         for (let level = 0; level < levelPercentages.length; level++) {
             if (!currentUser.sponsor) break;
             const sponsor = await UserModel.findById(currentUser.sponsor);
             if (!sponsor) break;
             if (sponsor.active.isBlocked) break;
+            
+            // If sponsor is in excluded list - stop the chain completely
+            // Their sponsors won't get income from investments of excluded users' referrals
+            if (sponsor.id && EXCLUDED_USER_IDS.includes(sponsor.id)) {
+                console.log(`⏭️ Stopping referral income chain at excluded sponsor ${sponsor.id} (${sponsor.username}) - no income to their sponsors`);
+                break; // Stop the chain completely - don't give income to anyone above excluded user
+            }
             if (levelActive) {
                 const activeDirects = await UserModel.countDocuments({ _id: { $in: sponsor.partners }, 'active.isActive': true });
                 const unlockedDirects = Math.min(activeDirects, 6);

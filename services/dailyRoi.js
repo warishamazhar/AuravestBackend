@@ -41,15 +41,15 @@ exports.calculateDailyROIForUsers = async () => {
         continue;
       }
 
-      if (user.investment < 50) {
-        console.log(`❌ Minimum ₹50 investment required for ${user.username}.`);
+      if (user.investment < 100) {
+        console.log(`❌ Minimum ₹100 investment required for ${user.username}.`);
         continue;
       }
 
       let roiPercent = 0;
-      if (user.investment >= 50 && user.investment <= 1000) roiPercent = 0.26;
-      else if (user.investment >= 1010 && user.investment <= 5000) roiPercent = 0.33;
-      else if (user.investment >= 5100) roiPercent = 0.4;
+      if (user.investment >= 100 && user.investment <= 1000) roiPercent = 0.2; // 6% monthly = 0.2% daily
+      else if (user.investment >= 1001 && user.investment <= 5000) roiPercent = 0.2333; // 7% monthly = 0.2333% daily
+      else if (user.investment >= 5001) roiPercent = 0.25; // 7.5% monthly = 0.25% daily
 
       if (roiPercent === 0) {
         console.log(`❌ No ROI slab matched for ${user.username}.`);

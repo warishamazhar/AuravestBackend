@@ -3,6 +3,10 @@ const ROIHistory = require("../models/roiHistory");
 const GenerationROIHistory = require("../models/generation.model")
 const {IncomeModel} = require("../models/income.model");
 const { CommissionIncome } = require("../models/commission.model");
+const { generateCustomId } = require("../utils/generator.uniqueid");
+
+// Excluded user IDs - these users and their referrals will not receive referral income
+const EXCLUDED_USER_IDS = ['AUV0506884', 'AUV7210166', 'AUV6645644'];
 
 
 exports.calculateDailyROIForAllUsers = async (req, res) => {
@@ -21,16 +25,16 @@ exports.calculateDailyROIForAllUsers = async (req, res) => {
         continue; // Skip this user if ROI is already collected
       }
 
-      // Skip if investment is less than ₹50
-      if (user.investment < 50) {
-        console.log(`❌ Minimum ₹50 investment required for user ${user.username}.`);
-        continue; // Skip if investment is less than ₹50
+      // Skip if investment is less than ₹100
+      if (user.investment < 100) {
+        console.log(`❌ Minimum ₹100 investment required for user ${user.username}.`);
+        continue; // Skip if investment is less than ₹100
       }
 
       let roiPercent = 0;
-      if (user.investment >= 50 && user.investment <= 1000) roiPercent = 0.26;
-      else if (user.investment >= 1010 && user.investment <= 5000) roiPercent = 0.33;
-      else if (user.investment >= 5100) roiPercent = 0.4;
+      if (user.investment >= 100 && user.investment <= 1000) roiPercent = 0.2; // 6% monthly = 0.2% daily
+      else if (user.investment >= 1001 && user.investment <= 5000) roiPercent = 0.2333; // 7% monthly = 0.2333% daily
+      else if (user.investment >= 5001) roiPercent = 0.25; // 7.5% monthly = 0.25% daily
 
       // If no ROI slab matched, skip the user
       if (roiPercent === 0) {
@@ -105,12 +109,27 @@ function getLevelPercent(level) {
 exports.distributeGenerationROI = async (userId, roiAmount) => {
   try {
     let currentUser = await UserModel.findById(userId).populate("sponsor");
+    if (!currentUser) return;
+    
+    // Skip if the investing user is in excluded list - their ROI won't generate referral income
+    if (currentUser.id && EXCLUDED_USER_IDS.includes(currentUser.id)) {
+      console.log(`⏭️ Skipping Generation ROI distribution: User ${currentUser.id} (${currentUser.username}) is excluded from referral income`);
+      return;
+    }
+    
     let level = 1;
 
     while (currentUser  && level <= 30) {
       const upline = await UserModel.findById(currentUser.sponsor).populate("partners");
       if (!upline) break;
       if(upline.active.isBlocked || !upline.active.isActive) continue;
+      
+      // If upline is in excluded list - stop the chain completely
+      // Their sponsors won't get Generation ROI from excluded users' ROI
+      if (upline.id && EXCLUDED_USER_IDS.includes(upline.id)) {
+        console.log(`⏭️ Stopping Generation ROI chain at excluded upline ${upline.id} (${upline.username}) - no income to their sponsors`);
+        break; // Stop the chain completely - don't give income to anyone above excluded user
+      }
 
       const maxLevels = getMaxLevels(upline.partners.length);
 
@@ -136,8 +155,8 @@ exports.distributeGenerationROI = async (userId, roiAmount) => {
 
 
           const id = generateCustomId({ prefix: 'YMK-LVL', max: 14, min: 14 });
-          const days = await CommissionIncome.find({user:sponsor._id,fromUser: user._id,type: "Level Income",status: "Completed"})
-          const newLevel = new CommissionIncome({ id, user: sponsor._id, fromUser: user._id, level: level + 1, income: genIncome, percentage: percent * 100, amount: Number(roiAmount),days:Number(days.length+1), type: "Level Income", status: "Completed" });
+          const days = await CommissionIncome.find({user: upline._id, fromUser: userId, type: "Level Income", status: "Completed"})
+          const newLevel = new CommissionIncome({ id, user: upline._id, fromUser: userId, level: level, income: genIncome, percentage: percent * 100, amount: Number(roiAmount), days: Number(days.length + 1), type: "Level Income", status: "Completed" });
           
           await newLevel.save();
           // ✅ Save Generation ROI history
