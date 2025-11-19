@@ -20,6 +20,7 @@ const cors = require('cors');
 
 const indexRouter = require('./routes/index.routes');
 
+
 require("./utils/config.db")();
 require("./utils/admin.autoregister").AdminRegisterAuto();
 require("./utils/levelIncome.calculation");
@@ -30,9 +31,7 @@ require("./cron/daily.cron")
 
 const app = express();
 
-// view engine setup
-app.set('views', path.join(__dirname, 'views'));
-app.set('view engine', 'ejs');
+
 
 app.use(cors({credentials:true,methods:['GET','POST','PUT','DELETE'],origin:true,allowedHeaders: ['Content-Type', 'Authorization']}));
 app.use(logger('dev'));
@@ -59,7 +58,9 @@ app.use((req, res, next) => {
   if (req.method === 'OPTIONS') {
     return res.status(200).end();
   }
-  next();
+  next();// view engine setup
+app.set('views', path.join(__dirname, 'views'));
+app.set('view engine', 'ejs');
 });
 app.use((req, res, next) => {
   res.setHeader('Content-Type', 'application/json');
