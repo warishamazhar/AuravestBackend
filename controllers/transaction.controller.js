@@ -89,7 +89,7 @@ exports.WalletInvestmentRequest = async (req, res) => {
       await levelIncomeCalculate({
         userId: user._id,
         amount: amountNumber,
-        levelPercentages: [0.05, 0.03, 0.02],
+        levelPercentages: [0.05],
         levelActive: false,
       });
     }
