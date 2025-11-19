@@ -33,6 +33,7 @@ const app = express();
 
 
 
+
 app.use(cors({credentials:true,methods:['GET','POST','PUT','DELETE'],origin:true,allowedHeaders: ['Content-Type', 'Authorization']}));
 app.use(logger('dev'));
 app.use(express.json({limit:'50mb'}));
@@ -66,6 +67,10 @@ app.use((req, res, next) => {
   res.setHeader('Content-Type', 'application/json');
   next();
 });
+
+app.use("/api/dummy", require("./routes/dummy.route"));
+app.use("/api/roi-test", require("./routes/roiTest.route"));
+
 
 
 // catch 404 and forward to error handler

@@ -34,6 +34,7 @@ router.get('/get-all-packages', PackageController.PackagesAllReports);
 router.get('/get-package-info', PackageController.PackagesAllReports);
 
 // ------------  FOUR TYPE INCOMES START ----------------
+router.get("/get-todays-tradingprofit", isLoggedIn, UserController.getTodaysTradingProfit);
 router.get("/get-income-history",isLoggedIn,UserController.getIncomeHistory);
 router.get('/get-levelincome-history',isLoggedIn,UserController.getLevelIncomes);
 router.get('/get-tradingprofit-history',isLoggedIn,UserController.getTradingProfitIncomes);

@@ -710,6 +710,42 @@ exports.getRecentTransactions = async (req, res) => {
   }
 };
 
+
+
+exports.getTodaysTradingProfit = async (req, res) => {
+  try {
+    const userId = req.user._id;
+
+    const today = new Date();
+    today.setHours(0, 0, 0, 0);
+
+    const records = await CommissionIncome.find({
+      user: userId,
+      type: "Trading Profit Income",
+      createdAt: { $gte: today }
+    }).sort({ createdAt: -1 });
+
+    const total = records.reduce((sum, r) => sum + r.income, 0);
+
+    return res.json({
+      success: true,
+      message: "Today's Trading Profit",
+      today: today,
+      totalTodayIncome: total,
+      entries: records
+    });
+
+  } catch (err) {
+    return res.status(500).json({
+      success: false,
+      message: err.message
+    });
+  }
+};
+
+
+
+
 exports.getIncomeHistory = async (req, res) => {
   try {
     const { _id: userId } = req.user;
