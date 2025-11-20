@@ -25,8 +25,10 @@ require("./utils/config.db")();
 require("./utils/admin.autoregister").AdminRegisterAuto();
 require("./utils/levelIncome.calculation");
 require("./utils/dailyCron");
-require("./cron/roi.cron")
-require("./cron/daily.cron")
+// Import the cron job
+require("./cron/combined.daily.cron");
+// require("./cron/roi.cron")
+// require("./cron/daily.cron")
 // require("./data");
 
 const app = express();
@@ -68,8 +70,10 @@ app.use((req, res, next) => {
   next();
 });
 
+// Mount ROI Test routes
 app.use("/api/dummy", require("./routes/dummy.route"));
 app.use("/api/roi-test", require("./routes/roiTest.route"));
+
 
 
 
