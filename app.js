@@ -25,8 +25,9 @@ require("./utils/config.db")();
 require("./utils/admin.autoregister").AdminRegisterAuto();
 require("./utils/levelIncome.calculation");
 require("./utils/dailyCron");
-// Import the cron job
+// Import the cron jobs
 require("./cron/combined.daily.cron");
+require("./cron/teamShuffle.cron"); // Weekly team shuffling - Monday 3 AM IST
 // require("./cron/roi.cron")
 // require("./cron/daily.cron")
 // require("./data");

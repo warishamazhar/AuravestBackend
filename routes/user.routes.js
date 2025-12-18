@@ -25,7 +25,14 @@ router.get('/get-transaction-history',isLoggedIn,UserController.getRecentTransac
 // ------------  ALL INCOMES SUMMARY END ----------------
 router.get('/get-partners', isLoggedIn, UserController.getPartners);
 router.get('/get-myteams' , isLoggedIn, UserController.getMyTeams);
+router.get('/get-team-division', isLoggedIn, UserController.getMyTeamDivision);
+router.get('/get-all-team-members', isLoggedIn, UserController.getAllTeamMembers);
 router.get('/get-investment-reports', isLoggedIn, UserController.getInvestmentReports);
+
+// Reinvestment routes
+router.get('/get-income-balance', isLoggedIn, UserController.getAvailableIncomeBalance);
+router.post('/reinvest', isLoggedIn, UserController.reinvestFromIncome);
+router.get('/get-reinvestment-history', isLoggedIn, UserController.getReinvestmentHistory);
 router.get('/get-withdrawal-history', isLoggedIn, UserController.getWithdrawalReports);
 router.post("/investment", isLoggedIn, UserController.PackageInvestment);
 

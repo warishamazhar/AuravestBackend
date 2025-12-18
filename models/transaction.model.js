@@ -46,7 +46,7 @@ const transactionSchema = new mongoose.Schema({
     },
     type:{
         type:String,
-        enum:['Deposit', 'Withdrawal', 'Transfer', 'Reward', "Onchain USDT OTP Pending", "Onchain USDT ReadyForSigning"],
+        enum:['Deposit', 'Withdrawal', 'Transfer', 'Reward', 'Reinvestment', "Onchain USDT OTP Pending", "Onchain USDT ReadyForSigning"],
         default:null
     },
     
