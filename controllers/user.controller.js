@@ -8,6 +8,8 @@ const {
   getDirectPartnersDownlines,
   getDownlineTree,
 } = require("../utils/getteams.downline");
+const { calculateTeamDivision, saveTeamDivision } = require("../utils/teamDivision.calculation");
+const { TeamDivisionModel } = require("../models/teamDivision.model");
 const ethers = require("ethers");
 const ROIHistory = require("../models/roiHistory");
 const {
@@ -1608,6 +1610,379 @@ exports.getUserDashboardStats = async (req, res) => {
       success: false,
       message: "Server error",
       error: err.message,
+    });
+  }
+};
+
+/**
+ * Get Team Division (Team A, B, C) for logged in user
+ * Team A = Direct referral with highest business (investment)
+ * Team B = Direct referral with second highest business
+ * Team C = All other direct referrals
+ */
+exports.getMyTeamDivision = async (req, res) => {
+  try {
+    const userId = req.user._id;
+
+    // Calculate fresh team division
+    const teamData = await calculateTeamDivision(userId);
+
+    // Save/update the division in database
+    await saveTeamDivision(userId, teamData);
+
+    // Get last shuffled info
+    const divisionRecord = await TeamDivisionModel.findOne({ user: userId });
+
+    // Format response
+    const formatMember = (member) => ({
+      _id: member._id,
+      id: member.id,
+      username: member.username,
+      email: member.email,
+      walletAddress: member.account || null,
+      investment: member.investment || 0,
+      active: member.active,
+      createdAt: member.createdAt,
+      level: member.level || 0
+    });
+
+    return res.status(200).json({
+      success: true,
+      message: "Team division fetched successfully",
+      data: {
+        teamA: {
+          directReferral: teamData.teamA.directReferral ? formatMember(teamData.teamA.directReferral) : null,
+          members: teamData.teamA.members.map(formatMember),
+          totalMembers: teamData.teamA.members.length,
+          totalBusiness: teamData.teamA.totalBusiness
+        },
+        teamB: {
+          directReferral: teamData.teamB.directReferral ? formatMember(teamData.teamB.directReferral) : null,
+          members: teamData.teamB.members.map(formatMember),
+          totalMembers: teamData.teamB.members.length,
+          totalBusiness: teamData.teamB.totalBusiness
+        },
+        teamC: {
+          directReferrals: teamData.teamC.directReferrals?.map(formatMember) || [],
+          members: teamData.teamC.members.map(formatMember),
+          totalMembers: teamData.teamC.members.length,
+          totalBusiness: teamData.teamC.totalBusiness
+        },
+        summary: {
+          totalDirectReferrals: teamData.totalDirectReferrals || 0,
+          totalTeamMembers: teamData.totalTeamMembers || 0,
+          lastShuffledAt: divisionRecord?.lastShuffledAt || null
+        }
+      }
+    });
+  } catch (error) {
+    console.error("❌ getMyTeamDivision Error:", error.message);
+    return res.status(500).json({
+      success: false,
+      message: "Failed to fetch team division",
+      error: error.message
+    });
+  }
+};
+
+/**
+ * Get all team members with level information
+ */
+exports.getAllTeamMembers = async (req, res) => {
+  try {
+    const userId = req.user._id;
+
+    // Use existing getDownlineArray utility
+    const downlineData = await getDownlineArray({ 
+      userId: userId, 
+      listShow: true, 
+      maxLength: Infinity 
+    });
+
+    // Get level for each member based on depth from root
+    const membersWithLevel = [];
+    const levelMap = {};
+
+    // Get direct partners first (Level 1)
+    const directPartners = await UserModel.find(
+      { sponsor: userId },
+      { _id: 1, id: 1, username: 1, account: 1, email: 1, investment: 1, active: 1, createdAt: 1 }
+    ).lean();
+
+    directPartners.forEach(p => {
+      levelMap[p._id.toString()] = 1;
+    });
+
+    // Build level map recursively
+    const buildLevelMap = async (parentIds, level) => {
+      if (parentIds.length === 0 || level > 30) return;
+      
+      const children = await UserModel.find(
+        { sponsor: { $in: parentIds } },
+        { _id: 1 }
+      ).lean();
+      
+      children.forEach(c => {
+        levelMap[c._id.toString()] = level;
+      });
+
+      await buildLevelMap(children.map(c => c._id), level + 1);
+    };
+
+    await buildLevelMap(directPartners.map(p => p._id), 2);
+
+    // Format downline with levels
+    const formattedDownlines = downlineData.downline.map(user => ({
+      _id: user._id,
+      id: user.id,
+      username: user.username,
+      email: user.email || null,
+      walletAddress: user.account || null,
+      investment: user.investment || 0,
+      position: user.position || null,
+      active: user.active,
+      referralLink: user.referralLink || null,
+      createdAt: user.createdAt,
+      level: levelMap[user._id.toString()] || (user.level ? user.level + 1 : 0)
+    }));
+
+    return res.status(200).json({
+      success: true,
+      message: "All team members fetched successfully",
+      data: {
+        totalTeamUsers: downlineData.total,
+        totalActive: downlineData.totalActive,
+        totalInactive: downlineData.totalInactive,
+        members: formattedDownlines
+      }
+    });
+  } catch (err) {
+    console.error("❌ getAllTeamMembers Error:", err.message);
+    return res.status(500).json({
+      success: false,
+      message: "Server error",
+      error: err.message
+    });
+  }
+};
+
+/**
+ * Get user's available income balance for reinvestment
+ */
+exports.getAvailableIncomeBalance = async (req, res) => {
+  try {
+    const userId = req.user._id;
+
+    const user = await UserModel.findById(userId).populate("incomeDetails");
+    
+    if (!user) {
+      return res.status(404).json({
+        success: false,
+        message: "User not found"
+      });
+    }
+
+    let incomeDetails = user.incomeDetails;
+    if (!incomeDetails) {
+      incomeDetails = await IncomeModel.create({ user: userId });
+      user.incomeDetails = incomeDetails._id;
+      await user.save();
+    }
+
+    // Get reinvestment history
+    const reinvestmentHistory = await TransactionModel.find({
+      user: userId,
+      type: "Reinvestment"
+    }).sort({ createdAt: -1 }).limit(10);
+
+    const totalReinvested = await TransactionModel.aggregate([
+      { $match: { user: new mongoose.Types.ObjectId(userId), type: "Reinvestment", status: "Completed" } },
+      { $group: { _id: null, total: { $sum: "$investment" } } }
+    ]);
+
+    return res.status(200).json({
+      success: true,
+      message: "Available income balance fetched",
+      data: {
+        currentIncome: incomeDetails.income?.currentIncome || 0,
+        totalIncome: incomeDetails.income?.totalIncome || 0,
+        currentInvestment: user.investment || 0,
+        totalReinvested: totalReinvested[0]?.total || 0,
+        recentReinvestments: reinvestmentHistory
+      }
+    });
+  } catch (error) {
+    console.error("❌ getAvailableIncomeBalance Error:", error.message);
+    return res.status(500).json({
+      success: false,
+      message: "Failed to fetch income balance",
+      error: error.message
+    });
+  }
+};
+
+/**
+ * Reinvest from income balance
+ * Allows users to reinvest their earned income (ROI, level income, etc.) back into investment
+ */
+exports.reinvestFromIncome = async (req, res) => {
+  const session = await mongoose.startSession();
+  session.startTransaction();
+
+  try {
+    const userId = req.user._id;
+    const { amount } = req.body;
+
+    // Validate amount
+    if (!amount || amount <= 0) {
+      return res.status(400).json({
+        success: false,
+        message: "Invalid reinvestment amount"
+      });
+    }
+
+    const reinvestAmount = Number(amount);
+
+    // Minimum reinvestment validation
+    if (reinvestAmount < 10) {
+      return res.status(400).json({
+        success: false,
+        message: "Minimum reinvestment amount is $10"
+      });
+    }
+
+    // Get user with income details
+    const user = await UserModel.findById(userId).populate("incomeDetails").session(session);
+    
+    if (!user) {
+      await session.abortTransaction();
+      return res.status(404).json({
+        success: false,
+        message: "User not found"
+      });
+    }
+
+    // Check if user has income details
+    let incomeDetails = user.incomeDetails;
+    if (!incomeDetails) {
+      await session.abortTransaction();
+      return res.status(400).json({
+        success: false,
+        message: "No income balance available"
+      });
+    }
+
+    // Reload income details within session
+    incomeDetails = await IncomeModel.findById(incomeDetails._id).session(session);
+
+    const availableBalance = incomeDetails.income?.currentIncome || 0;
+
+    // Check if user has sufficient balance
+    if (availableBalance < reinvestAmount) {
+      await session.abortTransaction();
+      return res.status(400).json({
+        success: false,
+        message: `Insufficient balance. Available: $${availableBalance.toFixed(2)}, Requested: $${reinvestAmount.toFixed(2)}`
+      });
+    }
+
+    // Deduct from current income
+    incomeDetails.income.currentIncome -= reinvestAmount;
+    await incomeDetails.save({ session });
+
+    // Add to user's investment
+    const previousInvestment = user.investment || 0;
+    user.investment = previousInvestment + reinvestAmount;
+    // Lock capital when reinvestment is made
+    user.active.isCapitalLocked = true;
+    await user.save({ session });
+
+    // Generate transaction ID
+    const { generateCustomId } = require("../utils/generator.uniqueid");
+    const transactionId = generateCustomId({ prefix: 'YMK-REINV', max: 14, min: 14 });
+
+    // Create transaction record
+    await TransactionModel.create(
+      [{
+        id: transactionId,
+        user: userId,
+        investment: reinvestAmount,
+        type: "Reinvestment",
+        status: "Completed",
+        role: "USER",
+        clientAddress: user.account || null,
+        mainAddress: null,
+        hash: null
+      }],
+      { session }
+    );
+
+    await session.commitTransaction();
+    session.endSession();
+
+    return res.status(200).json({
+      success: true,
+      message: `Successfully reinvested $${reinvestAmount.toFixed(2)} from your income`,
+      data: {
+        reinvestedAmount: reinvestAmount,
+        previousInvestment: previousInvestment,
+        newInvestment: user.investment,
+        remainingBalance: incomeDetails.income.currentIncome,
+        transactionId: transactionId
+      }
+    });
+
+  } catch (error) {
+    await session.abortTransaction();
+    session.endSession();
+    console.error("❌ reinvestFromIncome Error:", error.message);
+    return res.status(500).json({
+      success: false,
+      message: "Failed to process reinvestment",
+      error: error.message
+    });
+  }
+};
+
+/**
+ * Get reinvestment history
+ */
+exports.getReinvestmentHistory = async (req, res) => {
+  try {
+    const userId = req.user._id;
+
+    const history = await TransactionModel.find({
+      user: userId,
+      type: "Reinvestment"
+    }).sort({ createdAt: -1 });
+
+    const totalReinvested = history.reduce((sum, tx) => sum + (tx.investment || 0), 0);
+
+    // Today's reinvestment
+    const startOfToday = new Date();
+    startOfToday.setHours(0, 0, 0, 0);
+    const todayReinvestments = history.filter(tx => new Date(tx.createdAt) >= startOfToday);
+    const todayTotal = todayReinvestments.reduce((sum, tx) => sum + (tx.investment || 0), 0);
+
+    return res.status(200).json({
+      success: true,
+      message: "Reinvestment history fetched",
+      data: {
+        history,
+        summary: {
+          totalReinvested,
+          todayTotal,
+          totalTransactions: history.length,
+          todayTransactions: todayReinvestments.length
+        }
+      }
+    });
+  } catch (error) {
+    console.error("❌ getReinvestmentHistory Error:", error.message);
+    return res.status(500).json({
+      success: false,
+      message: "Failed to fetch reinvestment history",
+      error: error.message
     });
   }
 };
