@@ -18,6 +18,14 @@
             depositWallet:{
                 type: Number,
                 default: 0
+            },
+            roiWallet: {
+                type: Number,
+                default: 0
+            },
+            levelIncomeWallet: {
+                type: Number,
+                default: 0
             }
         },
         withdrawal: {

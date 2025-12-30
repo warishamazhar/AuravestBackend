@@ -449,3 +449,575 @@ exports.getRejectedDepositHistory = async (req, res) => {
     res.status(500).json({ success: false, message: error.message });
   }
 };
+
+// ==================== DEPOSIT CARD APIs ====================
+
+/**
+ * Deposit for own ID using ROI/Level Income wallet
+ * Minimum amount: $5
+ */
+exports.depositFromROIWallet = async (req, res) => {
+  const session = await require("mongoose").startSession();
+  session.startTransaction();
+
+  try {
+    const { amount } = req.body;
+    const userId = req.user._id;
+
+    if (!amount || amount <= 0) {
+      await session.abortTransaction();
+      return res.status(400).json({
+        success: false,
+        message: "Invalid deposit amount"
+      });
+    }
+
+    const depositAmount = Number(amount);
+
+    // Minimum deposit validation
+    if (depositAmount < 5) {
+      await session.abortTransaction();
+      return res.status(400).json({
+        success: false,
+        message: "Minimum deposit amount is $5"
+      });
+    }
+
+    const user = await UserModel.findById(userId).populate("incomeDetails").session(session);
+    if (!user) {
+      await session.abortTransaction();
+      return res.status(404).json({
+        success: false,
+        message: "User not found"
+      });
+    }
+
+    let incomeDetails = user.incomeDetails;
+    if (!incomeDetails) {
+      incomeDetails = await IncomeModel.create([{ user: userId }], { session })[0];
+      user.incomeDetails = incomeDetails._id;
+      await user.save({ session });
+    } else {
+      incomeDetails = await IncomeModel.findById(incomeDetails._id).session(session);
+    }
+
+    // Calculate available balance from ROI and Level Income wallets
+    const roiBalance = incomeDetails.income?.roiWallet || 0;
+    const levelIncomeBalance = incomeDetails.income?.levelIncomeWallet || 0;
+    const availableBalance = roiBalance + levelIncomeBalance;
+
+    if (availableBalance < depositAmount) {
+      await session.abortTransaction();
+      return res.status(400).json({
+        success: false,
+        message: `Insufficient balance. Available: $${availableBalance.toFixed(2)}, Requested: $${depositAmount.toFixed(2)}`
+      });
+    }
+
+    // Deduct from ROI wallet first, then Level Income wallet
+    let remainingAmount = depositAmount;
+    if (roiBalance > 0 && remainingAmount > 0) {
+      const deductFromROI = Math.min(roiBalance, remainingAmount);
+      incomeDetails.income.roiWallet = roiBalance - deductFromROI;
+      remainingAmount -= deductFromROI;
+    }
+    if (levelIncomeBalance > 0 && remainingAmount > 0) {
+      const deductFromLevel = Math.min(levelIncomeBalance, remainingAmount);
+      incomeDetails.income.levelIncomeWallet = levelIncomeBalance - deductFromLevel;
+      remainingAmount -= deductFromLevel;
+    }
+
+    // Add to user's investment
+    const previousInvestment = user.investment || 0;
+    user.investment = previousInvestment + depositAmount;
+    user.active.isCapitalLocked = true;
+    
+    if (!user.active.isActive) {
+      user.active.isActive = true;
+      user.active.activeDate = new Date();
+    }
+
+    // Create transaction record
+    const transactionId = generateCustomId({ prefix: 'YMK-DEP', max: 14, min: 14 });
+    const newTransaction = await TransactionModel.create([{
+      id: transactionId,
+      user: userId,
+      investment: depositAmount,
+      type: "Deposit",
+      status: "Completed",
+      role: "USER",
+      clientAddress: "ROI Wallet Deposit",
+      mainAddress: null,
+      hash: null
+    }], { session });
+
+    user.transactions.push(newTransaction[0]._id);
+    await user.save({ session });
+    await incomeDetails.save({ session });
+
+    // Trigger level income calculation if user has sponsor
+    if (user.sponsor) {
+      await levelIncomeCalculate({
+        userId: user._id,
+        amount: depositAmount,
+        levelPercentages: [0.05],
+        levelActive: false,
+      });
+    }
+
+    await session.commitTransaction();
+    session.endSession();
+
+    return res.status(200).json({
+      success: true,
+      message: `Successfully deposited $${depositAmount.toFixed(2)} from ROI/Level Income wallet`,
+      data: {
+        depositedAmount: depositAmount,
+        previousInvestment: previousInvestment,
+        newInvestment: user.investment,
+        remainingROIWallet: incomeDetails.income.roiWallet,
+        remainingLevelIncomeWallet: incomeDetails.income.levelIncomeWallet,
+        transactionId: transactionId
+      }
+    });
+
+  } catch (error) {
+    await session.abortTransaction();
+    session.endSession();
+    console.error("❌ depositFromROIWallet Error:", error.message);
+    return res.status(500).json({
+      success: false,
+      message: "Failed to process deposit",
+      error: error.message
+    });
+  }
+};
+
+/**
+ * Deposit/top-up for other users using ROI/Level Income wallet
+ * Minimum amount: $5
+ */
+exports.depositForOtherUser = async (req, res) => {
+  try {
+    const { amount, targetUserId } = req.body;
+    const fromUserId = req.user._id;
+
+    if (!amount || amount <= 0 || !targetUserId) {
+      return res.status(400).json({
+        success: false,
+        message: "Amount and target user ID are required"
+      });
+    }
+
+    const depositAmount = Number(amount);
+
+    // Minimum deposit validation
+    if (depositAmount < 5) {
+      return res.status(400).json({
+        success: false,
+        message: "Minimum deposit amount is $5"
+      });
+    }
+
+    // Get target user FIRST (before starting transaction) - find by custom id field
+    // Trim whitespace and try multiple lookup methods
+    const trimmedTargetUserId = String(targetUserId).trim();
+    console.log(`🔍 Searching for target user with ID: "${trimmedTargetUserId}"`);
+    
+    // Find user without session first (to verify existence and get ObjectId)
+    let targetUser = await UserModel.findOne({ id: trimmedTargetUserId });
+    
+    // If not found by id, try username as fallback
+    if (!targetUser) {
+      console.log(`   ⚠️ Not found by ID, trying username...`);
+      targetUser = await UserModel.findOne({ username: trimmedTargetUserId });
+    }
+    
+    if (!targetUser) {
+      console.log(`❌ Target user not found with ID/Username: "${trimmedTargetUserId}"`);
+      return res.status(404).json({
+        success: false,
+        message: `Target user not found. Please check the user ID: ${trimmedTargetUserId}`
+      });
+    }
+    
+    console.log(`✅ Found target user: ${targetUser.id || targetUser.username} (${targetUser._id})`);
+    
+    // Store target user ObjectId for use in transaction
+    const targetUserIdObj = targetUser._id;
+
+    // Prevent self-deposit (use depositFromROIWallet instead)
+    if (fromUserId.toString() === targetUserIdObj.toString()) {
+      return res.status(400).json({
+        success: false,
+        message: "Cannot deposit for yourself. Use deposit for own ID instead."
+      });
+    }
+
+    // Now start transaction after we have both user IDs
+    const session = await require("mongoose").startSession();
+    session.startTransaction();
+
+    try {
+      // Get from user (who is depositing)
+      const fromUser = await UserModel.findById(fromUserId).populate("incomeDetails").session(session);
+      if (!fromUser) {
+        await session.abortTransaction();
+        session.endSession();
+        return res.status(404).json({
+          success: false,
+          message: "User not found"
+        });
+      }
+
+      // Get target user within session
+      const targetUserInSession = await UserModel.findById(targetUserIdObj).session(session);
+      if (!targetUserInSession) {
+        await session.abortTransaction();
+        session.endSession();
+        return res.status(404).json({
+          success: false,
+          message: "Target user not found"
+        });
+      }
+
+      // Prevent self-deposit (use depositFromROIWallet instead)
+      if (fromUserId.toString() === targetUserInSession._id.toString()) {
+        await session.abortTransaction();
+        session.endSession();
+        return res.status(400).json({
+          success: false,
+          message: "Cannot deposit for yourself. Use deposit for own ID instead."
+        });
+      }
+
+      let fromIncomeDetails = fromUser.incomeDetails;
+      if (!fromIncomeDetails) {
+        fromIncomeDetails = await IncomeModel.create([{ user: fromUserId }], { session })[0];
+        fromUser.incomeDetails = fromIncomeDetails._id;
+        await fromUser.save({ session });
+      } else {
+        fromIncomeDetails = await IncomeModel.findById(fromIncomeDetails._id).session(session);
+      }
+
+      // Calculate available balance from ROI and Level Income wallets
+      const roiBalance = fromIncomeDetails.income?.roiWallet || 0;
+      const levelIncomeBalance = fromIncomeDetails.income?.levelIncomeWallet || 0;
+      const availableBalance = roiBalance + levelIncomeBalance;
+
+      if (availableBalance < depositAmount) {
+        await session.abortTransaction();
+        session.endSession();
+        return res.status(400).json({
+          success: false,
+          message: `Insufficient balance. Available: $${availableBalance.toFixed(2)}, Requested: $${depositAmount.toFixed(2)}`
+        });
+      }
+
+      // Deduct from ROI wallet first, then Level Income wallet
+      let remainingAmount = depositAmount;
+      if (roiBalance > 0 && remainingAmount > 0) {
+        const deductFromROI = Math.min(roiBalance, remainingAmount);
+        fromIncomeDetails.income.roiWallet = roiBalance - deductFromROI;
+        remainingAmount -= deductFromROI;
+      }
+      if (levelIncomeBalance > 0 && remainingAmount > 0) {
+        const deductFromLevel = Math.min(levelIncomeBalance, remainingAmount);
+        fromIncomeDetails.income.levelIncomeWallet = levelIncomeBalance - deductFromLevel;
+        remainingAmount -= deductFromLevel;
+      }
+
+      // Add to target user's investment
+      const previousInvestment = targetUserInSession.investment || 0;
+      targetUserInSession.investment = previousInvestment + depositAmount;
+      targetUserInSession.active.isCapitalLocked = true;
+      
+      if (!targetUserInSession.active.isActive) {
+        targetUserInSession.active.isActive = true;
+        targetUserInSession.active.activeDate = new Date();
+      }
+
+      // Create transaction record for target user
+      const transactionId = generateCustomId({ prefix: 'YMK-TOP', max: 14, min: 14 });
+      const newTransaction = await TransactionModel.create([{
+        id: transactionId,
+        user: targetUserInSession._id,
+        investment: depositAmount,
+        type: "Deposit",
+        status: "Completed",
+        role: "USER",
+        clientAddress: `Top-up from ${fromUser.id || fromUser.username}`,
+        mainAddress: null,
+        hash: null
+      }], { session });
+
+      targetUserInSession.transactions.push(newTransaction[0]._id);
+      await targetUserInSession.save({ session });
+      await fromIncomeDetails.save({ session });
+
+      await session.commitTransaction();
+      session.endSession();
+
+      // Trigger level income calculation AFTER transaction commits (outside transaction to avoid conflicts)
+      if (targetUserInSession.sponsor) {
+        try {
+          await levelIncomeCalculate({
+            userId: targetUserInSession._id,
+            amount: depositAmount,
+            levelPercentages: [0.05],
+            levelActive: false,
+          });
+        } catch (levelIncomeError) {
+          console.error("⚠️ Level income calculation failed (non-critical):", levelIncomeError.message);
+          // Don't fail the whole operation if level income calculation fails
+        }
+      }
+
+      return res.status(200).json({
+        success: true,
+        message: `Successfully deposited $${depositAmount.toFixed(2)} for user ${targetUser.id || targetUser.username}`,
+        data: {
+          depositedAmount: depositAmount,
+          targetUserId: targetUser.id || targetUserId,
+          targetUsername: targetUser.username,
+          targetUserInvestment: targetUserInSession.investment,
+          remainingROIWallet: fromIncomeDetails.income.roiWallet,
+          remainingLevelIncomeWallet: fromIncomeDetails.income.levelIncomeWallet,
+          transactionId: transactionId
+        }
+      });
+
+    } catch (transactionError) {
+      await session.abortTransaction();
+      session.endSession();
+      console.error("❌ depositForOtherUser Transaction Error:", transactionError.message);
+      return res.status(500).json({
+        success: false,
+        message: "Failed to process deposit for other user",
+        error: transactionError.message
+      });
+    }
+  } catch (error) {
+    console.error("❌ depositForOtherUser Error:", error.message);
+    return res.status(500).json({
+      success: false,
+      message: "Failed to process deposit for other user",
+      error: error.message
+    });
+  }
+};
+
+/**
+ * Transfer ROI wallet to another ID
+ */
+exports.transferROIWallet = async (req, res) => {
+  const session = await require("mongoose").startSession();
+  session.startTransaction();
+
+  try {
+    const { amount, targetUserId } = req.body;
+    const fromUserId = req.user._id;
+
+    if (!amount || amount <= 0 || !targetUserId) {
+      await session.abortTransaction();
+      return res.status(400).json({
+        success: false,
+        message: "Amount and target user ID are required"
+      });
+    }
+
+    const transferAmount = Number(amount);
+
+    // Get from user
+    const fromUser = await UserModel.findById(fromUserId).populate("incomeDetails").session(session);
+    if (!fromUser) {
+      await session.abortTransaction();
+      return res.status(404).json({
+        success: false,
+        message: "User not found"
+      });
+    }
+
+    // Get target user - find by custom id field
+    // Trim whitespace and try multiple lookup methods
+    const trimmedTargetUserId = String(targetUserId).trim();
+    console.log(`🔍 Searching for target user with ID: "${trimmedTargetUserId}"`);
+    
+    // First, find user without session to verify existence
+    let targetUser = await UserModel.findOne({ id: trimmedTargetUserId });
+    
+    // If not found by id, try username as fallback
+    if (!targetUser) {
+      console.log(`   ⚠️ Not found by ID, trying username...`);
+      targetUser = await UserModel.findOne({ username: trimmedTargetUserId });
+    }
+    
+    if (!targetUser) {
+      await session.abortTransaction();
+      session.endSession();
+      console.log(`❌ Target user not found with ID/Username: "${trimmedTargetUserId}"`);
+      return res.status(404).json({
+        success: false,
+        message: `Target user not found. Please check the user ID: ${trimmedTargetUserId}`
+      });
+    }
+    
+    console.log(`✅ Found target user: ${targetUser.id || targetUser.username} (${targetUser._id})`);
+    
+    // Now get the user within the session for transaction
+    targetUser = await UserModel.findById(targetUser._id).session(session);
+
+    // Prevent self-transfer
+    if (fromUserId.toString() === targetUser._id.toString()) {
+      await session.abortTransaction();
+      return res.status(400).json({
+        success: false,
+        message: "Cannot transfer to yourself"
+      });
+    }
+
+    let fromIncomeDetails = fromUser.incomeDetails;
+    if (!fromIncomeDetails) {
+      fromIncomeDetails = await IncomeModel.create([{ user: fromUserId }], { session })[0];
+      fromUser.incomeDetails = fromIncomeDetails._id;
+      await fromUser.save({ session });
+    } else {
+      fromIncomeDetails = await IncomeModel.findById(fromIncomeDetails._id).session(session);
+    }
+
+    // Get ROI wallet balance
+    const roiBalance = fromIncomeDetails.income?.roiWallet || 0;
+
+    if (roiBalance < transferAmount) {
+      await session.abortTransaction();
+      return res.status(400).json({
+        success: false,
+        message: `Insufficient ROI wallet balance. Available: $${roiBalance.toFixed(2)}, Requested: $${transferAmount.toFixed(2)}`
+      });
+    }
+
+    // Deduct from sender's ROI wallet
+    fromIncomeDetails.income.roiWallet = roiBalance - transferAmount;
+
+    // Add to receiver's ROI wallet
+    let targetIncomeDetails = targetUser.incomeDetails;
+    if (!targetIncomeDetails) {
+      targetIncomeDetails = await IncomeModel.create([{ user: targetUser._id }], { session })[0];
+      targetUser.incomeDetails = targetIncomeDetails._id;
+      await targetUser.save({ session });
+    } else {
+      targetIncomeDetails = await IncomeModel.findById(targetIncomeDetails._id).session(session);
+    }
+
+    targetIncomeDetails.income.roiWallet = (targetIncomeDetails.income.roiWallet || 0) + transferAmount;
+
+    // Create transaction records
+    const transferId = generateCustomId({ prefix: 'YMK-TRF', max: 14, min: 14 });
+    
+    // Transaction for sender
+    const fromTransaction = await TransactionModel.create([{
+      id: generateCustomId({ prefix: 'YMK-TRF', max: 14, min: 14 }),
+      user: fromUserId,
+      investment: transferAmount,
+      type: "Transfer",
+      status: "Completed",
+      role: "USER",
+      clientAddress: `Transfer to ${targetUser.id || targetUser.username}`,
+      mainAddress: null,
+      hash: null
+    }], { session });
+
+    // Transaction for receiver
+    const toTransaction = await TransactionModel.create([{
+      id: transferId,
+      user: targetUser._id,
+      investment: transferAmount,
+      type: "Transfer",
+      status: "Completed",
+      role: "USER",
+      clientAddress: `Transfer from ${fromUser.id || fromUser.username}`,
+      mainAddress: null,
+      hash: null
+    }], { session });
+
+    fromUser.transactions.push(fromTransaction[0]._id);
+    targetUser.transactions.push(toTransaction[0]._id);
+
+    await fromUser.save({ session });
+    await targetUser.save({ session });
+    await fromIncomeDetails.save({ session });
+    await targetIncomeDetails.save({ session });
+
+    await session.commitTransaction();
+    session.endSession();
+
+    return res.status(200).json({
+      success: true,
+      message: `Successfully transferred $${transferAmount.toFixed(2)} to ${targetUser.id || targetUser.username}`,
+      data: {
+        transferredAmount: transferAmount,
+        targetUserId: targetUser.id || targetUserId,
+        targetUsername: targetUser.username,
+        remainingROIWallet: fromIncomeDetails.income.roiWallet,
+        targetROIWallet: targetIncomeDetails.income.roiWallet,
+        transactionId: transferId
+      }
+    });
+
+  } catch (error) {
+    await session.abortTransaction();
+    session.endSession();
+    console.error("❌ transferROIWallet Error:", error.message);
+    return res.status(500).json({
+      success: false,
+      message: "Failed to transfer ROI wallet",
+      error: error.message
+    });
+  }
+};
+
+/**
+ * Get ROI and Level Income wallet balances
+ */
+exports.getROIWalletBalance = async (req, res) => {
+  try {
+    const userId = req.user._id;
+    const user = await UserModel.findById(userId).populate("incomeDetails");
+
+    if (!user) {
+      return res.status(404).json({
+        success: false,
+        message: "User not found"
+      });
+    }
+
+    let incomeDetails = user.incomeDetails;
+    if (!incomeDetails) {
+      incomeDetails = await IncomeModel.create({ user: userId });
+      user.incomeDetails = incomeDetails._id;
+      await user.save();
+    }
+
+    const roiWallet = incomeDetails.income?.roiWallet || 0;
+    const levelIncomeWallet = incomeDetails.income?.levelIncomeWallet || 0;
+    const totalDepositWallet = roiWallet + levelIncomeWallet;
+
+    return res.status(200).json({
+      success: true,
+      data: {
+        roiWallet: roiWallet,
+        levelIncomeWallet: levelIncomeWallet,
+        totalDepositWallet: totalDepositWallet,
+        currentIncome: incomeDetails.income?.currentIncome || 0
+      }
+    });
+
+  } catch (error) {
+    console.error("❌ getROIWalletBalance Error:", error.message);
+    return res.status(500).json({
+      success: false,
+      message: "Failed to get ROI wallet balance",
+      error: error.message
+    });
+  }
+};

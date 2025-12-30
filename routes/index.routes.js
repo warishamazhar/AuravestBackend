@@ -21,12 +21,11 @@ router.get('/', function(req, res, next) {
   res.render('index', { title: 'Express' });
 });
 
-// USER
-router.use('/user',userRouter);
-
+// USER - Mount specific routes first before general /user route
 router.use('/user/2fa',twoFaRouter);
 router.use('/user/tx',transactionRouter);
 router.use('/admin/tx',transactionRouter);
+router.use('/user',userRouter);
 
 // PACKAGE CREATE
 router.use('/admin/package',packageRouter);

@@ -190,7 +190,8 @@ const levelIncomeCalculate = async ({ userId, amount, levelPercentages = levelIn
                         const income = Number(amount * percentage);
                         incomeDetails.levelIncome.income = NumberFixed(incomeDetails.levelIncome.income, income);
                         incomeDetails.income.totalIncome = NumberFixed(incomeDetails.income.totalIncome, income);
-                        incomeDetails.income.currentIncome = NumberFixed(incomeDetails.income.currentIncome, income);
+                        // Store Level Income in separate Level Income Wallet (not in currentIncome/main wallet)
+                        incomeDetails.income.levelIncomeWallet = NumberFixed(incomeDetails.income.levelIncomeWallet || 0, income);
 
                         const id = generateCustomId({ prefix: 'YMK-LVL', max: 14, min: 14 });
                         const days = await CommissionIncome.find({user:sponsor._id,fromUser: user._id,type: "Level Income",status: "Completed"})

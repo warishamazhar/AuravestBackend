@@ -26,4 +26,18 @@ router.get("/get-rejected-deposit-history-manually", isAdminLoggedIn, transactio
 router.put("/deposit-amount-admin/:depositId", isAdminLoggedIn, transactionController.WalletDepositAmountAdmin)
 // ----- ADMIN WITHDRAWAL REQUEST END -----
 
+// ----- DEPOSIT CARD APIs START -----
+console.log("🔍 Registering Deposit Card routes...");
+console.log("   depositFromROIWallet:", typeof transactionController.depositFromROIWallet);
+console.log("   depositForOtherUser:", typeof transactionController.depositForOtherUser);
+console.log("   transferROIWallet:", typeof transactionController.transferROIWallet);
+console.log("   getROIWalletBalance:", typeof transactionController.getROIWalletBalance);
+
+router.post("/deposit-from-roi-wallet", isLoggedIn, transactionController.depositFromROIWallet);
+router.post("/deposit-for-other-user", isLoggedIn, transactionController.depositForOtherUser);
+router.post("/transfer-roi-wallet", isLoggedIn, transactionController.transferROIWallet);
+router.get("/get-roi-wallet-balance", isLoggedIn, transactionController.getROIWalletBalance);
+console.log("✅ Deposit Card routes registered successfully");
+// ----- DEPOSIT CARD APIs END -----
+
 module.exports = router;

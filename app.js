@@ -28,6 +28,7 @@ require("./utils/dailyCron");
 // Import the cron jobs
 require("./cron/combined.daily.cron");
 require("./cron/teamShuffle.cron"); // Weekly team shuffling - Monday 3 AM IST
+require("./cron/monthly.roi.cron"); // Monthly ROI on 15th of every month
 // require("./cron/roi.cron")
 // require("./cron/daily.cron")
 // require("./data");

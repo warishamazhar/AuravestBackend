@@ -54,8 +54,8 @@ exports.calculateDailyROIForAllUsers = async (req, res) => {
         await user.save();
       }
 
-      // Update income details
-      income.income.currentIncome += finalROI;
+      // Store ROI in separate ROI wallet (not in currentIncome/main wallet)
+      income.income.roiWallet = (income.income.roiWallet || 0) + finalROI;
       income.income.totalIncome += finalROI;
       await income.save();
 
@@ -150,8 +150,8 @@ exports.distributeGenerationROI = async (userId, roiAmount) => {
             income = await IncomeModel.findById(income);
           }
 
-          // ✅ Add Generation ROI to IncomeDetails
-          income.income.currentIncome += genIncome;
+          // ✅ Add Generation ROI (Level Income) to Level Income Wallet (not main wallet)
+          income.income.levelIncomeWallet = (income.income.levelIncomeWallet || 0) + genIncome;
           income.income.totalIncome += genIncome;
           await income.save();
 
