@@ -24,7 +24,7 @@ exports.WalletInvestmentRequest = async (req, res) => {
     return res
       .status(500)
       .json({ success: false, message: "Amount & Package ID are required." });
-  
+
   // Minimum deposit validation
   const amountNumber = Number(amount);
   if (amountNumber < 100)
@@ -184,32 +184,22 @@ exports.WalletWithdrawalRequest = async (req, res) => {
         .status(403)
         .json({ success: false, message: "Maximum withdrawal amount is $500." });
 
-    // Calculate withdrawable amount (exclude locked capital if locked)
-    const capitalAmount = user.investment || 0;
-    const currentIncome = incomeDetail.income.currentIncome || 0;
-    let withdrawableAmount = currentIncome;
-    
-    // If capital is locked, exclude capital amount from withdrawable balance
-    if (user.active.isCapitalLocked && capitalAmount > 0) {
-      withdrawableAmount = currentIncome - capitalAmount;
-      if (withdrawableAmount < 0) withdrawableAmount = 0;
-    }
+    // USE NEW WITHDRAWAL INFO FIELDS
+    const withdrawableAmount = user.withdrawalInfo?.availableWithdrawalAmount || 0;
+    const totalWithdrawableAmount = user.withdrawalInfo?.totalWithdrawableAmount || 0;
+    const withdrawnAmount = user.withdrawalInfo?.withdrawnAmount || 0;
 
     // Check if user has enough withdrawable balance
     if (withdrawableAmount < amountNumber) {
-      const lockedMessage = user.active.isCapitalLocked 
-        ? ` Your capital amount of $${capitalAmount} is locked. Only $${withdrawableAmount.toFixed(2)} is available for withdrawal.`
-        : "";
       return res.status(409).json({
         success: false,
-        message:
-          `Insufficient balance. Please try again with an amount within your available limit.${lockedMessage}`,
+        message: `Insufficient balance. Please try again with an amount within your available limit.`,
       });
     }
 
     // Check 3x initial investment limit
     const maxWithdrawLimit = user.investment * 3;
-    const newTotalWithdrawn = incomeDetail.withdrawal.amount + amountNumber;
+    const newTotalWithdrawn = withdrawnAmount + amountNumber;
     if (newTotalWithdrawn > maxWithdrawLimit) {
       return res.status(400).json({
         success: false,
@@ -239,10 +229,22 @@ exports.WalletWithdrawalRequest = async (req, res) => {
       type: "Withdrawal",
     });
 
-    // Update income and withdrawal history
+    // Update BOTH old income model (for backward compatibility) AND new withdrawalInfo
     incomeDetail.withdrawal.amount += amountNumber;
     incomeDetail.income.currentIncome -= amountNumber;
     incomeDetail.withdrawal.history.push(newWith._id);
+
+    // Update new withdrawalInfo fields
+    if (!user.withdrawalInfo) {
+      user.withdrawalInfo = {
+        availableWithdrawalAmount: 0,
+        withdrawnAmount: 0,
+        totalWithdrawableAmount: 0
+      };
+    }
+    user.withdrawalInfo.withdrawnAmount = (user.withdrawalInfo.withdrawnAmount || 0) + amountNumber;
+    user.withdrawalInfo.availableWithdrawalAmount = (user.withdrawalInfo.availableWithdrawalAmount || 0) - amountNumber;
+    user.markModified('withdrawalInfo');
 
     await user.save();
     await incomeDetail.save();
@@ -294,8 +296,8 @@ exports.WalletWithdrawalAccepted = async (req, res) => {
     }
     await incomeDetail.save();
     await newWith.save();
-    res.status(201).json({ 
-      success: true, 
+    res.status(201).json({
+      success: true,
       message: `Withdrawal ${status} Successful.`,
       data: {
         totalAmount: newWith.investment,
@@ -531,7 +533,7 @@ exports.depositFromROIWallet = async (req, res) => {
     const previousInvestment = user.investment || 0;
     user.investment = previousInvestment + depositAmount;
     user.active.isCapitalLocked = true;
-    
+
     if (!user.active.isActive) {
       user.active.isActive = true;
       user.active.activeDate = new Date();
@@ -623,16 +625,16 @@ exports.depositForOtherUser = async (req, res) => {
     // Trim whitespace and try multiple lookup methods
     const trimmedTargetUserId = String(targetUserId).trim();
     console.log(`🔍 Searching for target user with ID: "${trimmedTargetUserId}"`);
-    
+
     // Find user without session first (to verify existence and get ObjectId)
     let targetUser = await UserModel.findOne({ id: trimmedTargetUserId });
-    
+
     // If not found by id, try username as fallback
     if (!targetUser) {
       console.log(`   ⚠️ Not found by ID, trying username...`);
       targetUser = await UserModel.findOne({ username: trimmedTargetUserId });
     }
-    
+
     if (!targetUser) {
       console.log(`❌ Target user not found with ID/Username: "${trimmedTargetUserId}"`);
       return res.status(404).json({
@@ -640,9 +642,9 @@ exports.depositForOtherUser = async (req, res) => {
         message: `Target user not found. Please check the user ID: ${trimmedTargetUserId}`
       });
     }
-    
+
     console.log(`✅ Found target user: ${targetUser.id || targetUser.username} (${targetUser._id})`);
-    
+
     // Store target user ObjectId for use in transaction
     const targetUserIdObj = targetUser._id;
 
@@ -731,7 +733,7 @@ exports.depositForOtherUser = async (req, res) => {
       const previousInvestment = targetUserInSession.investment || 0;
       targetUserInSession.investment = previousInvestment + depositAmount;
       targetUserInSession.active.isCapitalLocked = true;
-      
+
       if (!targetUserInSession.active.isActive) {
         targetUserInSession.active.isActive = true;
         targetUserInSession.active.activeDate = new Date();
@@ -842,16 +844,16 @@ exports.transferROIWallet = async (req, res) => {
     // Trim whitespace and try multiple lookup methods
     const trimmedTargetUserId = String(targetUserId).trim();
     console.log(`🔍 Searching for target user with ID: "${trimmedTargetUserId}"`);
-    
+
     // First, find user without session to verify existence
     let targetUser = await UserModel.findOne({ id: trimmedTargetUserId });
-    
+
     // If not found by id, try username as fallback
     if (!targetUser) {
       console.log(`   ⚠️ Not found by ID, trying username...`);
       targetUser = await UserModel.findOne({ username: trimmedTargetUserId });
     }
-    
+
     if (!targetUser) {
       await session.abortTransaction();
       session.endSession();
@@ -861,9 +863,9 @@ exports.transferROIWallet = async (req, res) => {
         message: `Target user not found. Please check the user ID: ${trimmedTargetUserId}`
       });
     }
-    
+
     console.log(`✅ Found target user: ${targetUser.id || targetUser.username} (${targetUser._id})`);
-    
+
     // Now get the user within the session for transaction
     targetUser = await UserModel.findById(targetUser._id).session(session);
 
@@ -913,7 +915,7 @@ exports.transferROIWallet = async (req, res) => {
 
     // Create transaction records
     const transferId = generateCustomId({ prefix: 'YMK-TRF', max: 14, min: 14 });
-    
+
     // Transaction for sender
     const fromTransaction = await TransactionModel.create([{
       id: generateCustomId({ prefix: 'YMK-TRF', max: 14, min: 14 }),

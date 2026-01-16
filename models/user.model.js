@@ -12,13 +12,13 @@ const userSchema = new mongoose.Schema({
         default: null,
         trim: true,
     },
-    countryCode :{
-        type : String,
-        default : null
+    countryCode: {
+        type: String,
+        default: null
     },
-    country : {
-        type : String,
-        default : null
+    country: {
+        type: String,
+        default: null
     },
     token: {
         token: { type: String, default: null, trim: true },
@@ -44,7 +44,7 @@ const userSchema = new mongoose.Schema({
         ref: 'User',
         default: []
     }],
-    totalTeam:{
+    totalTeam: {
         type: Number,
         default: 0
     },
@@ -87,9 +87,9 @@ const userSchema = new mongoose.Schema({
         ref: 'Package',
         default: []
     }],
-    todayRoiCollected:{
-        type:Boolean,
-        default:false,
+    todayRoiCollected: {
+        type: Boolean,
+        default: false,
     },
     otp: { type: String, default: null, trim: true },
     otpExpiry: { type: Date, default: null },
@@ -118,11 +118,11 @@ const userSchema = new mongoose.Schema({
             type: Date,
             default: null
         },
-        isCurrentIncomeHold:{
+        isCurrentIncomeHold: {
             type: Boolean,
             default: false
         },
-        isCapitalLocked:{
+        isCapitalLocked: {
             type: Boolean,
             default: true  // Capital amount locked by default
         }
@@ -140,6 +140,20 @@ const userSchema = new mongoose.Schema({
     role: {
         type: String,
         default: 'USER'
+    },
+    withdrawalInfo: {
+        totalWithdrawableAmount: {
+            type: Number,
+            default: 0
+        },
+        availableWithdrawalAmount: {
+            type: Number,
+            default: 0
+        },
+        withdrawnAmount: {
+            type: Number,
+            default: 0
+        }
     },
     supports: [{
         type: mongoose.Schema.Types.ObjectId,
@@ -183,7 +197,7 @@ userSchema.methods.addToBinaryTree = async function (newUser, position, UserMode
             this.leftChild = newUser._id;
             await this.save();
             return this.leftChild;
-        }else if (this.leftChild && position == 'LEFT'){
+        } else if (this.leftChild && position == 'LEFT') {
             this.leftChild = newUser._id;
             await this.save();
             return this.leftChild;
@@ -193,7 +207,7 @@ userSchema.methods.addToBinaryTree = async function (newUser, position, UserMode
             this.rightChild = newUser._id;
             await this.save();
             return this.rightChild;
-        }else if (this.rightChild && position == 'RIGHT'){
+        } else if (this.rightChild && position == 'RIGHT') {
             this.rightChild = newUser._id;
             await this.save();
             return this.rightChild;

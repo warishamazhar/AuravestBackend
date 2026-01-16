@@ -4,6 +4,7 @@ const moment = require("moment-timezone");
 const { UserModel } = require("../models/user.model");
 const { calculateDailyROIForUsers } = require("../services/dailyRoi");
 const { tradingNodeCron } = require("../utils/levelIncome.calculation");
+const { calculateWithdrawalStats } = require("../utils/withdrawalHelper");
 
 // Run every day at IST 12:10 AM (00:10 IST)
 cron.schedule("10 0 * * *", async () => {
@@ -38,7 +39,11 @@ cron.schedule("10 0 * * *", async () => {
       });
     }
 
-    console.log("🎉 Daily ROI + Trading Profit completed successfully!");
+    // 4️⃣ Calculate Withdrawal Stats
+    console.log("🚀 Calculating Withdrawal Stats for all users...");
+    await calculateWithdrawalStats();
+
+    console.log("🎉 Daily ROI + Trading Profit + Withdrawal Stats completed successfully!");
   } catch (err) {
     console.error("❌ Error in Combined Daily Cron:", err.message);
   }
