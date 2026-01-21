@@ -36,7 +36,8 @@ exports.calculateDailyROIForAllUsers = async (req, res) => {
       let roiPercent = 0;
       if (user.investment >= 100 && user.investment <= 1000) roiPercent = 0.20; // 6% monthly = 0.2% daily
       else if (user.investment >= 1001 && user.investment <= 5000) roiPercent = 0.233; // 7% monthly = 0.233% daily
-      else if (user.investment >= 5001) roiPercent = 0.25; // 7.5% monthly = 0.25% daily
+      else if (user.investment >= 5001 && user.investment <= 10000) roiPercent = 0.25; // 7.5% monthly = 0.25% daily
+      else if (user.investment >= 10001 && user.investment <= 20000) roiPercent = 0.26; // 8% monthly = 0.26% daily
 
       // If no ROI slab matched, skip the user
       if (roiPercent === 0) {
